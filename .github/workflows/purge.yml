@@ -1,0 +1,49 @@
+# 放置位置必须是：仓库里的 .github/workflows/purge.yml
+# 作用：每次你往 main 分支提交（也就是覆盖上传脚本）后，自动调用 jsDelivr 的 purge 接口刷新缓存
+# 只需要改一处：下面 env 里的 FILES
+
+name: 自动刷新 jsDelivr 缓存
+
+on:
+  push:
+    branches: [main]        # 如果你的默认分支叫 master，把这里改成 master
+  workflow_dispatch:        # 允许在网页上手动点一下运行，方便自测
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 刷新 CDN 缓存并回显版本
+        env:
+          FILES: 奥丁-范围盘小区挂牌房源导出.user.js 贝壳客源捞回与推公解除.user.js 房源批量分享（按名单发给同事）.user.js 链家房源 - 维护人一键 IM 聊聊（房源卡片版）.user.js 批量分享房源+表格.user.js 未录客微聊复聊面板.user.js 重客检测（不可作为合作人扫描）.user.js   # 多个脚本用空格隔开，例如：my.user.js scripts/a.user.js
+        run: |
+          set -uo pipefail
+          fail=0
+          for f in $FILES; do
+            purge_url="https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@${GITHUB_REF_NAME}/${f}"
+            cdn_url="https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@${GITHUB_REF_NAME}/${f}"
+            echo "==> $f"
+            echo "    刷新地址 $purge_url"
+            ok=0
+            for i in 1 2 3; do
+              out=$(curl -sS --max-time 30 "$purge_url" || true)
+              echo "    $out"
+              if echo "$out" | grep -q '"finished"'; then
+                ok=1
+                break
+              fi
+              echo "    第 $i 次未成功，3 秒后重试"
+              sleep 3
+            done
+            if [ "$ok" -ne 1 ]; then
+              echo "::error file=$f::刷新失败，请检查文件名和分支名是否正确"
+              fail=1
+              continue
+            fi
+            ver=$(curl -sS --max-time 30 "$cdn_url" | grep -m1 '@version' || true)
+            echo "    线上版本 ${ver:-未读到 @version}"
+          done
+          if [ "$fail" -ne 0 ]; then
+            exit 1
+          fi
+          echo "全部刷新完成"
