@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         奥丁-范围盘小区挂牌房源导出
 // @namespace    odin.ke.com
-// @version      1.2.0
+// @version      1.3.1
 // @description  在奥丁看板「面访工具」(report_id=132410) 的「小区挂牌房源情况」表上，按链家范围盘小区名单核对并导出居中 Excel（本月商机降序+绿白色阶）。自动读取范围盘名单（可手动刷新/编辑），导出 .xlsx。
 // @author       有你真好
 // @include      https://odin.ke.com/report/detail?report_id=132410&project_id=0
@@ -166,8 +166,20 @@
     });
 
     // 开头两个筛选器（行政区/板块）保持默认，不修改；
-    // 只把“楼盘”筛选器按范围盘小区名单注入
+    // 只把“楼盘”筛选器按列表里的楼盘名注入。
+    // 若用户填的楼盘可能落在默认行政区/板块之外（如德州三村在浦东），
+    // 这里不再用默认行政区/板块限制，把行政区/板块改成 all 才能查到它。
     if (byLevel[2]) applyFilter(byLevel[2], estates || []);
+    if (estates && estates.length) {
+      [0, 1].forEach(function (lvl) {
+        var c = byLevel[lvl];
+        if (c) {
+          var f = { names: [], isDefalutExclude: false, values: [], count: 0, source: 'list', filter_mode: 'all' };
+          c.column_filter = f;
+          if (c.column_info) c.column_info.column_filter = f;
+        }
+      });
+    }
 
     cd.limit = { page_no: 1, page_size: 50000 };
     body.chart_data = JSON.stringify(cd);
@@ -179,10 +191,22 @@
       credentials: 'include'
     });
     var j = await r.json();
-    if (!j || !j.data || !j.data.result || !j.data.result.data || !j.data.result.data.list) {
-      throw new Error('奥丁接口返回异常: ' + JSON.stringify(j || {}).slice(0, 240));
+
+    // 兼容两种返回结构：
+    // 1) data.result.data.list（常规）
+    // 2) data.queryDetail.result.data.list（部分查询/筛选条件返回异步查询详情）
+    var dataObj = (j && j.data) || {};
+    var resultObj = dataObj.result;
+    if (!resultObj && dataObj.queryDetail && dataObj.queryDetail.result) {
+      resultObj = dataObj.queryDetail.result;
     }
-    return { rows: j.data.result.data.list, mapping: j.data.mapping || {} };
+    var list = resultObj && resultObj.data && resultObj.data.list;
+    if (!list) {
+      var msg = (j && (j.msg || j.message)) || '';
+      throw new Error('奥丁接口返回异常' + (msg ? '：' + msg : '') + ' ' + JSON.stringify(j || {}).slice(0, 240));
+    }
+    var mapping = dataObj.mapping || (resultObj.data && resultObj.data.mapping) || {};
+    return { rows: list, mapping: mapping };
   }
 
   // ===== 列映射 / 行解析 =====
@@ -572,8 +596,8 @@
     box.id = UI_ID;
     box.innerHTML = '' +
       '<h3>范围盘小区挂牌导出 <span id="' + UI_ID + '-close" style="cursor:pointer;color:#909399">×</span></h3>' +
-      '<div class="hint" id="' + UI_ID + '-count">范围盘小区：' + names.length + ' 个</div>' +
-      '<textarea id="' + UI_ID + '-names" placeholder="范围盘小区名，每行一个；留空=不按楼盘筛选"></textarea>' +
+      '<div class="hint" id="' + UI_ID + '-count">楼盘名单：' + names.length + ' 个</div>' +
+      '<textarea id="' + UI_ID + '-names" placeholder="楼盘名，每行一个；留空=不按楼盘筛选。可手动加任意小区，如：德州三村"></textarea>' +
       '<div class="row">' +
       '  <button id="' + UI_ID + '-refresh">刷新范围盘名单</button>' +
       '  <button id="' + UI_ID + '-save">保存名单</button>' +
@@ -598,7 +622,7 @@
     box.querySelector('#' + UI_ID + '-save').onclick = function () {
       var arr = ta.value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
       saveCommunities(arr);
-      countEl.textContent = '范围盘小区：' + arr.length + ' 个';
+      countEl.textContent = '楼盘名单：' + arr.length + ' 个';
       status.className = 'hint ok';
       status.textContent = '名单已保存到本机浏览器';
     };
@@ -611,9 +635,11 @@
       try {
         var arr = await collectCommunitiesViaPopup();
         if (!arr || !arr.length) throw new Error('未拿到任何小区名，请确认已登录链家后重试');
-        saveCommunities(arr);
+        // 清空列表框后回填本次范围盘名单（不累积、不重叠）
+        ta.value = '';
         ta.value = arr.join('\n');
-        countEl.textContent = '范围盘小区：' + arr.length + ' 个';
+        saveCommunities(arr);
+        countEl.textContent = '楼盘名单：' + arr.length + ' 个';
         status.className = 'hint ok';
         status.textContent = '已刷新范围盘名单（' + arr.length + ' 个）';
       } catch (e) {
@@ -661,7 +687,7 @@
 
         status.className = 'hint ok';
         status.textContent = '已导出 ' + outRows.length + ' 行' +
-          (arr.length ? '（按范围盘 ' + arr.length + ' 个小区核对）' : '（全量）');
+          (arr.length ? '（按列表 ' + arr.length + ' 个楼盘筛选）' : '（全量）');
       } catch (e) {
         status.className = 'hint err';
         status.textContent = '导出失败：' + (e && e.message ? e.message : e);
