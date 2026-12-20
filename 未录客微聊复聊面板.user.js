@@ -7,6 +7,8 @@
 // @match        https://im.ke.com/
 // @run-at       document-idle
 // @grant        none
+// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/未录客微聊复聊面板.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/未录客微聊复聊面板.user.js
 // ==/UserScript==
 
 /* 许可证与边界

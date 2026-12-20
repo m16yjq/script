@@ -11,6 +11,8 @@
 // @grant        GM_addStyle
 // @grant        GM_registerMenuCommand
 // @run-at       document-idle
+// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/链家房源 - 维护人一键 IM 聊聊（房源卡片版）.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/链家房源 - 维护人一键 IM 聊聊（房源卡片版）.user.js
 // ==/UserScript==
 
 (function () {

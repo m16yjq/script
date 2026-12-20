@@ -13,6 +13,8 @@
 // @connect      image1.ljcdn.com
 // @connect      flint.lianjia.com
 // @connect      huoshi.ke.com
+// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/批量分享房源+表格.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/批量分享房源+表格.user.js
 // ==/UserScript==
 
 (function () {

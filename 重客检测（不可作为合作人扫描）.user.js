@@ -10,6 +10,8 @@
 // @grant        none
 // @run-at       document-idle
 // @noframes
+// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/重客检测（不可作为合作人扫描）.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/重客检测（不可作为合作人扫描）.user.js
 // ==/UserScript==
 /*
 用法：
