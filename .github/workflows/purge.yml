@@ -15,7 +15,7 @@ jobs:
     steps:
       - name: 刷新 CDN 缓存并回显版本
         env:
-          FILES: 奥丁-范围盘小区挂牌房源导出.user.js 贝壳客源捞回与推公解除.user.js 房源批量分享（按名单发给同事）.user.js 链家房源 - 维护人一键 IM 聊聊（房源卡片版）.user.js 批量分享房源+表格.user.js 未录客微聊复聊面板.user.js 重客检测（不可作为合作人扫描）.user.js   # 多个脚本用空格隔开，例如：my.user.js scripts/a.user.js
+          FILES: IM聊聊.user.js 奥丁-范围盘小区挂牌房源导出.user.js 贝壳客源捞回与推公解除.user.js 房源批量分享（按名单发给同事）.user.js 链家房源 - 维护人一键 IM 聊聊（房源卡片版）.user.js 批量分享房源+表格.user.js 未录客微聊复聊面板.user.js 重客检测（不可作为合作人扫描）.user.js   # 多个脚本用空格隔开，例如：my.user.js scripts/a.user.js
         run: |
           set -uo pipefail
           fail=0
