@@ -1,15 +1,13 @@
 // ==UserScript==
 // @name         贝壳客源捞回与推公解除
 // @namespace    https://ke.link.lianjia.com/
-// @version      1.6.0
-// @description  批量把「即将自动推公/即将逾期/即将掉落」的私客捞回（标记无效→共享池转委托），并解除已被推公的合作。先预演再执行，跑完导出单文件 HTML 看板。执行顺序为先解除系统推公的合作（流程二、三），再捞回掉池客户（流程一）。
+// @version      1.8.0
+// @description  批量把「即将自动推公/即将逾期/即将掉落」的私客捞回（标记无效→共享池转委托），并解除已被推公的合作。扫描核对后直接执行，跑完导出单文件 HTML 看板。执行顺序为先解除系统推公的合作（流程二、三），再捞回掉池客户（流程一）。
 // @author       有你真好
 // @match        https://ke.link.lianjia.com/customer-infrastructure/customer/page/*
 // @grant        none
 // @run-at       document-idle
 // @noframes
-// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/贝壳客源捞回与推公解除.user.js
-// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/贝壳客源捞回与推公解除.user.js
 // ==/UserScript==
 
 /*
@@ -34,7 +32,6 @@
   window.__LAOKE_CAT__ = true;
 
   var P = {};
-  var DRY = true;          // 面板状态：默认停在预演
   var RUNNING = false;
 
   var ALLOW_PREFIX = [
@@ -214,7 +211,6 @@
       if (!dic.ok) return { customerId: customerId, ok: false, msg: dic.reason };
       if (dic.operateType === 1) return { customerId: customerId, ok: false, skipped: true, msg: '该客源标记无效需二次确认（operateType=1），请到详情页人工处理' };
       if (dic.operateType === 3) return { customerId: customerId, ok: false, skipped: true, msg: '该客源已转成交（operateType=3），不标记无效' };
-      if (P.dryRun) return { customerId: customerId, ok: true, dryRun: true, msg: '预演：将标记无效，原因「暂不考虑」(' + dic.code + ')' };
       // body 是扁平参数，包成 {method,params} 会报「无效原因不能为空」
       return api('/customer/operate/setInvalid', {
         method: 'POST',
@@ -374,9 +370,6 @@
         });
       }
       if (!row.demandId) return { customerId: customerId, ok: false, msg: '共享池行缺少需求编号，无法转委托', name: row.name };
-      if (P.dryRun) {
-        return { customerId: customerId, ok: true, dryRun: true, name: row.name, msg: '预演：将在「' + levelName(row.level) + '」转委托' };
-      }
       var body = {
         shareId: row.shareId,
         demandId: row.demandId,   // demandId 从共享池行取，不去详情页取
@@ -498,9 +491,6 @@
           type = 2; viewType = 0; detailId = ''; label = '合作解除';
         }
       }
-      if (P.dryRun) {
-        return { customerId: customerId, ok: true, dryRun: true, msg: '预演：将执行「' + label + '」（type=' + type + ', viewType=' + viewType + '）' };
-      }
       var url = '/customer-flow/pc/coop/invite/operateConfirm?' + qs({
         customerId: customerId,
         postCoopId: coopId,
@@ -547,15 +537,12 @@
     '#lk-cat .lk-btn.primary:hover{background:#245bdb}',
     '#lk-cat .lk-btn.danger{background:#f54a45;border-color:#f54a45;color:#fff}',
     '#lk-cat .lk-btn:disabled{opacity:.45;cursor:not-allowed}',
-    '#lk-cat .lk-fab{box-shadow:0 6px 20px rgba(31,35,41,.18)}',
+    '#lk-cat .lk-fab{box-shadow:0 6px 20px rgba(31,35,41,.18);cursor:grab;touch-action:none;user-select:none}',
     '#lk-cat .lk-box{width:440px;max-height:76vh;display:flex;flex-direction:column;background:#fff;border-radius:10px;box-shadow:0 12px 40px rgba(31,35,41,.22);overflow:hidden}',
     '#lk-cat .lk-hd{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid #eef0f3;font-weight:600}',
     '#lk-cat .lk-hd .lk-x{cursor:pointer;color:#8a94a6;font-size:18px;line-height:1;padding:0 4px}',
     '#lk-cat .lk-bd{padding:12px 14px;overflow:auto}',
     '#lk-cat .lk-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}',
-    '#lk-cat .lk-mode{display:flex;border:1px solid #d0d5dc;border-radius:6px;overflow:hidden}',
-    '#lk-cat .lk-mode span{padding:6px 12px;cursor:pointer;font-size:13px}',
-    '#lk-cat .lk-mode span.on{background:#3370ff;color:#fff}',
     '#lk-cat .lk-flow{border:1px solid #eef0f3;border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:12px;color:#646a73}',
     '#lk-cat .lk-flow b{color:#1f2329;font-size:13px}',
     '#lk-cat .lk-flow .lk-st{margin-top:2px}',
@@ -606,10 +593,41 @@
 
     var root = h('div', ''); root.id = 'lk-cat';
 
-    // 收起态：一个悬浮球
+    // 收起态：一个悬浮球（可拖动；按住拖走换位置，轻点不移动则展开面板）
     var fab = h('button', 'lk-btn primary lk-fab', '捞客');
-    fab.onclick = function () { el.collapsed.style.display = 'none'; el.box.style.display = 'flex'; };
     el.collapsed = fab;
+    var dragMoved = false;
+    fab.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
+      var startX = e.clientX, startY = e.clientY;
+      var offX = e.clientX - fab.getBoundingClientRect().left;
+      var offY = e.clientY - fab.getBoundingClientRect().top;
+      var moved = false;
+      dragMoved = false;
+      function onMove(ev) {
+        if (!moved && Math.abs(ev.clientX - startX) < 4 && Math.abs(ev.clientY - startY) < 4) return;
+        if (!moved) { moved = true; dragMoved = true; fab.style.position = 'fixed'; fab.style.right = 'auto'; fab.style.bottom = 'auto'; }
+        var nx = Math.max(0, Math.min(ev.clientX - offX, window.innerWidth - fab.offsetWidth));
+        var ny = Math.max(0, Math.min(ev.clientY - offY, window.innerHeight - fab.offsetHeight));
+        fab.style.left = nx + 'px';
+        fab.style.top = ny + 'px';
+        if (ev.cancelable) ev.preventDefault();
+      }
+      function onUp() {
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onUp);
+        if (moved) {
+          try { localStorage.setItem('laoke_fab_pos', JSON.stringify({ l: parseInt(fab.style.left, 10), t: parseInt(fab.style.top, 10) })); } catch (err) { /* 忽略 */ }
+        }
+      }
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp);
+    });
+    fab.onclick = function () {
+      if (dragMoved) { dragMoved = false; return; }   // 拖动结束的松手不展开面板
+      el.collapsed.style.display = 'none';
+      el.box.style.display = 'flex';
+    };
 
     var box = h('div', 'lk-box');
 
@@ -620,18 +638,6 @@
     hd.appendChild(x);
 
     var bd = h('div', 'lk-bd');
-
-    // 模式切换：预演 / 执行
-    var modeRow = h('div', 'lk-row');
-    var modeBox = h('div', 'lk-mode');
-    el.dryBtn = h('span', 'on', '预演（不发写操作）');
-    el.liveBtn = h('span', '', '执行');
-    el.dryBtn.onclick = function () { setDry(true); };
-    el.liveBtn.onclick = function () { setDry(false); };
-    modeBox.appendChild(el.dryBtn);
-    modeBox.appendChild(el.liveBtn);
-    modeRow.appendChild(modeBox);
-    bd.appendChild(modeRow);
 
     // 三个流程状态
     [1, 2, 3].forEach(function (i) {
@@ -659,7 +665,7 @@
     bd.appendChild(actRow);
 
     bd.appendChild(h('div', 'lk-tip',
-      '先「预演」只看不改，确认命中客户无误后切到「执行」。执行会自动标记无效并转委托，不可撤销；单条失败不影响其余客户。'));
+      '扫描完成后先核对三个流程的命中人数，点「执行」会真实标记无效并转委托，不可撤销；执行前会再弹窗确认一次；单条失败不影响其余客户。'));
     el.log = h('div', 'lk-log');
     bd.appendChild(el.log);
 
@@ -679,16 +685,18 @@
 
     el.box = box;
     el.root = root;
-  }
 
-  function setDry(on) {
-    if (RUNNING) return;
-    DRY = on;
-    el.dryBtn.className = on ? 'on' : '';
-    el.liveBtn.className = on ? '' : 'on';
-    el.liveBtn.style.background = on ? '' : '#f54a45';
-    el.liveBtn.style.color = on ? '' : '#fff';
-    log(on ? '已切到预演模式，不会提交任何写操作' : '已切到执行模式，将真实提交操作');
+    // 恢复上次拖动的位置（超出屏幕时贴边收回）
+    try {
+      var pos = JSON.parse(localStorage.getItem('laoke_fab_pos') || 'null');
+      if (pos && isFinite(pos.l) && isFinite(pos.t)) {
+        fab.style.position = 'fixed';
+        fab.style.left = Math.max(0, Math.min(pos.l, window.innerWidth - fab.offsetWidth)) + 'px';
+        fab.style.top = Math.max(0, Math.min(pos.t, window.innerHeight - fab.offsetHeight)) + 'px';
+        fab.style.right = 'auto';
+        fab.style.bottom = 'auto';
+      }
+    } catch (e) { /* 忽略 */ }
   }
 
   function renderFlow(i) {
@@ -741,7 +749,7 @@
         return;
       }
       var flow = i;
-      P = { mode: 'scan', target: TARGETS[flow], labels: LABELS[flow], dryRun: DRY };
+      P = { mode: 'scan', target: TARGETS[flow], labels: LABELS[flow] };
       log(state.flows[flow].label + '：扫描中…');
       scan(TARGETS[flow], LABELS[flow]).then(function (r) {
         // 登录态失效时扫描会“成功返回但一条都没有”，必须拦下来，不能当成 0 命中
@@ -777,7 +785,7 @@
     var ids3 = (state.found[3] || []).map(function (r) { return String(r.customerId); });
     if (!ids1.length && !ids2.length && !ids3.length) return;
 
-    if (!DRY) {
+    {
       var tip = '即将执行：流程一 ' + ids1.length + ' 位、流程二 ' + ids2.length + ' 位、流程三 ' + ids3.length + ' 位。\n\n执行顺序：先流程二、流程三解除系统推公的合作，再流程一标记无效并转委托。\n\n标记无效和转委托不可撤销，确定继续？';
       if (!window.confirm(tip)) { log('已取消执行'); return; }
     }
@@ -786,7 +794,7 @@
     state.results = [];
     MERGED = {};
     [1, 2, 3].forEach(function (i) { state.flows[i].done = 0; state.flows[i].ok = 0; state.flows[i].bad = 0; renderFlow(i); });
-    log(DRY ? '开始预演（不提交写操作）…' : '开始执行…');
+    log('开始执行…');
 
     var nameOf = {}, labelOf = {};
     [1, 2, 3].forEach(function (f) {
@@ -801,7 +809,6 @@
         var cid = String(o.customerId);
         var ok = !!o.ok;
         var msg = o.msg || '';
-        if (o.dryRun && ok) msg = '预演：' + msg;
         // 流程一先标记无效、再转委托，同一位客户会回两条：合并成一行
         var key = flow + ':' + cid;
         var cell = MERGED[key];
@@ -829,7 +836,7 @@
     // 流程二：合作客合作解除
     chain = chain.then(function () {
       if (!ids2.length) { log('流程二：未匹配到客户，已跳过'); return; }
-      P = { mode: 'relieveCoop', kind: 'coopOrig', customerIds: ids2, dryRun: DRY };
+      P = { mode: 'relieveCoop', kind: 'coopOrig', customerIds: ids2 };
       log('流程二：合作解除 ' + ids2.length + ' 位…');
       return runEach(ids2, function (id) { return relieveOne(id, 'coopOrig'); }).then(function (ops) { record(2, ops); });
     });
@@ -837,13 +844,12 @@
     // 流程三：私客池合作取消
     chain = chain.then(function () {
       if (!ids3.length) { log('流程三：未匹配到客户，已跳过'); return; }
-      P = { mode: 'relieveCoop', kind: 'privateCoop', customerIds: ids3, dryRun: DRY };
+      P = { mode: 'relieveCoop', kind: 'privateCoop', customerIds: ids3 };
       log('流程三：合作取消 ' + ids3.length + ' 位…');
       return runEach(ids3, function (id) { return relieveOne(id, 'privateCoop'); }).then(function (ops) {
         record(3, ops);
         // 解除/取消动作是异步生效的：合作还在时标记无效，客户仍会被推公。
         // 这里再逐个确认合作是否已解除，没解除的等到下一轮（最多约 15 秒）。
-        if (DRY) return;
         return confirmCoopCleared(ids2.concat(ids3)).then(function (left) {
           if (left.length) log('仍有 ' + left.length + ' 位客户的合作未解除，流程一暂缓处理这些客户，避免标记无效后继续被推公。');
           return left;
@@ -855,19 +861,18 @@
     chain = chain.then(function (leftOver) {
       ids1 = ids1.filter(function (id) { return (leftOver || []).indexOf(id) < 0; });
       if (!ids1.length) { log('流程一：未匹配到客户，已跳过'); return; }
-      P = { mode: 'markInvalid', customerIds: ids1, dryRun: DRY };
+      P = { mode: 'markInvalid', customerIds: ids1 };
       log('流程一：标记无效 ' + ids1.length + ' 位…');
       return fn_markInvalidMany(ids1).then(function (ops) {
         record(1, ops);
-        if (DRY) return;
-        P = { mode: 'pickFromPool', customerIds: ids1, dryRun: DRY };
+        P = { mode: 'pickFromPool', customerIds: ids1 };
         log('流程一：共享池转委托…');
         return pickWithRetry(ids1).then(function (ops2) { record(1, ops2); });
       });
     });
 
     return chain.then(function () {
-      log('全部完成' + (DRY ? '（预演，未提交写操作）' : '') + '，可点「导出看板 HTML」。');
+      log('全部完成，可点「导出看板 HTML」。');
       busy(false);
     }, function (e) {
       log('执行中断：' + (e && e.message ? e.message : e));
@@ -1056,7 +1061,7 @@
       '<style>' + BOARD_CSS + '</style>\n</head>\n<body>\n' +
       '<header><div class="hd"><h1>客源捞回与推公解除 · 结果看板</h1>' +
       '<div class="meta">生成时间 ' + esc(stampText(now)) + '　·　' +
-      (DRY ? '<span class="pill dry">预演，未提交任何写操作</span>' : '<span class="pill live">已执行真实操作</span>') +
+      '<span class="pill live">已执行真实操作</span>' +
       '</div></div></header>\n' +
       '<main>\n' +
       '<section class="kpis">' +
@@ -1158,7 +1163,7 @@
     var html = buildHtml(normRows());
     var d = new Date();
     var fname = '捞客看板_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '_' +
-      pad(d.getHours()) + pad(d.getMinutes()) + (DRY ? '_预演' : '') + '.html';
+      pad(d.getHours()) + pad(d.getMinutes()) + '.html';
     var blob = new Blob(['﻿' + html], { type: 'text/html;charset=utf-8' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -1173,8 +1178,7 @@
   function boot() {
     if (!document.body) { setTimeout(boot, 300); return; }
     buildPanel();
-    setDry(true);
-    log('已就绪：默认预演模式。点「开始扫描」先看命中的客户。');
+    log('已就绪。点「开始扫描」先看命中的客户，确认无误后点「执行」。');
     if (!window._CURRENT_USER_ || !window._CURRENT_USER_.userId) {
       log('提示：未读到登录人信息，可能未登录或页面还未加载完，请刷新页面后再试。');
     }
