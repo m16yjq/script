@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         房源批量分享+按名单发给同事
+// @name         房源批量分享给同事
 // @namespace    https://moma.ke.com/
 // @version      2.13.0
 // @description  在房源详情页点开右侧「IM 分享」Tab 后，用内置同事名单按分行分组批量勾选并转发房源卡片，逐个核对投递结果。
@@ -11,8 +11,8 @@
 // @connect      *
 // @run-at       document-idle
 // @noframes
-// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源批量分享+按名单发给同事.user.js
-// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源批量分享+按名单发给同事.user.js
+// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源批量分享给同事.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源批量分享给同事.user.js
 // ==/UserScript==
 
 (function () {
