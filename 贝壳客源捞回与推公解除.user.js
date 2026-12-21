@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         贝壳客源捞回与推公解除
 // @namespace    https://ke.link.lianjia.com/
-// @version      1.9.1
+// @version      1.9.0
 // @description  批量把「即将自动推公/即将逾期/即将掉落」的私客捞回（标记无效→共享池转委托），并解除已被推公的合作。扫描核对后直接执行，跑完导出单文件 HTML 看板。执行顺序为先解除系统推公的合作（流程二、三），再捞回掉池客户（流程一）。
 // @author       有你真好
 // @match        https://ke.link.lianjia.com/customer-infrastructure/customer/page/*
@@ -774,7 +774,7 @@
       f.el.textContent = '命中 ' + f.total + ' 位 · 待执行';
       f.el.className = 'lk-st';
     } else if (state.found[i]) {
-      f.el.textContent = '未命中（命中 0 位）';
+      f.el.textContent = '命中 0 位';
       f.el.className = 'lk-st';
     } else {
       f.el.textContent = '未开始';
@@ -825,7 +825,6 @@
         log(t ? '扫描完成，共命中 ' + t + ' 位客户。确认无误后点「按扫描结果执行」。' : '扫描完成，三个流程均未匹配到客户。');
         if (failed.length) log('注意：有 ' + failed.length + ' 个流程扫描失败，结果可能不完整。');
         state.runState = 'scanned';
-        paintFlows();
         [1, 2, 3].forEach(function (i) { if (SCAN_ERR[i]) { state.flows[i].el.textContent = '扫描失败：' + SCAN_ERR[i]; state.flows[i].el.className = 'lk-st lk-bad'; } });
         busy(false);
         return;
@@ -843,14 +842,7 @@
         } else {
           state.found[flow] = r.rows || [];
           state.flows[flow].total = (r.rows || []).length;
-          // 扫描期间单个流程已扫完：直接显示结果，不留「扫描中…」
-          if (state.flows[flow].total) {
-            state.flows[flow].el.textContent = '命中 ' + state.flows[flow].total + ' 位';
-            state.flows[flow].el.className = 'lk-st';
-          } else {
-            state.flows[flow].el.textContent = '未命中（命中 0 位）';
-            state.flows[flow].el.className = 'lk-st';
-          }
+          renderFlow(flow);
           log(state.flows[flow].label + '：命中 ' + state.flows[flow].total + ' 位客户');
         }
         i++; next();
