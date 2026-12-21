@@ -1,15 +1,13 @@
 // ==UserScript==
 // @name         贝壳客源捞回与推公解除
 // @namespace    https://ke.link.lianjia.com/
-// @version      1.8.0
+// @version      1.9.0
 // @description  批量把「即将自动推公/即将逾期/即将掉落」的私客捞回（标记无效→共享池转委托），并解除已被推公的合作。扫描核对后直接执行，跑完导出单文件 HTML 看板。执行顺序为先解除系统推公的合作（流程二、三），再捞回掉池客户（流程一）。
 // @author       有你真好
 // @match        https://ke.link.lianjia.com/customer-infrastructure/customer/page/*
 // @grant        none
 // @run-at       document-idle
 // @noframes
-// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/贝壳客源捞回与推公解除.user.js
-// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/贝壳客源捞回与推公解除.user.js
 // ==/UserScript==
 
 /*
@@ -550,6 +548,10 @@
     '#lk-cat .lk-flow .lk-st{margin-top:2px}',
     '#lk-cat .lk-ok{color:#2ea121}',
     '#lk-cat .lk-bad{color:#f54a45}',
+    '#lk-cat .lk-warn{color:#d25f00}',
+    '#lk-cat .lk-status{font-size:12px;color:#646a73;background:#f7f8fa;border-radius:6px;padding:6px 10px;margin-bottom:8px;line-height:1.5}',
+    '#lk-cat .lk-status.lk-ok{color:#2ea121;background:#e8f7e6}',
+    '#lk-cat .lk-status.lk-warn{color:#d25f00;background:#fff7e8}',
     '#lk-cat .lk-tip{font-size:12px;color:#8a94a6;line-height:1.6}',
     '#lk-cat .lk-log{margin-top:6px;max-height:180px;overflow:auto;font-size:12px;color:#646a73;white-space:pre-wrap}',
     '#lk-cat .lk-ft{display:flex;gap:8px;justify-content:flex-end;padding:10px 14px;border-top:1px solid #eef0f3;background:#fafbfc}'
@@ -557,6 +559,8 @@
 
   var state = {
     step: 'idle',       // idle | scanning | scanned | running | done
+    runState: 'idle',   // idle | scanning | scanned | running | done（流程框只认这个）
+    currentFlow: 0,     // 执行中当前正在走哪个流程
     flows: {
       1: { label: '流程一 捞客', total: 0, done: 0, ok: 0, bad: 0 },
       2: { label: '流程二 合作客解除', total: 0, done: 0, ok: 0, bad: 0 },
@@ -641,6 +645,9 @@
 
     var bd = h('div', 'lk-bd');
 
+    el.status = h('div', 'lk-status', '未开始');
+    bd.appendChild(el.status);
+
     // 三个流程状态
     [1, 2, 3].forEach(function (i) {
       var f = h('div', 'lk-flow');
@@ -648,6 +655,8 @@
       var st = h('div', 'lk-st', '未开始');
       f.appendChild(st);
       state.flows[i].el = st;
+      el.flowEls = el.flowEls || {};
+      el.flowEls[i] = st;
       bd.appendChild(f);
     });
 
@@ -701,22 +710,83 @@
     } catch (e) { /* 忽略 */ }
   }
 
+  // 流程框状态只认 runState：
+  //   扫描后只显示命中数（灰），不给「成功」；
+  //   执行中只显示进度（橙），不给「成功」/绿色；
+  //   只有 runState === 'done'（全部流程走完、可导看板之后）才显示「成功 N」，才算完成。
+  // 面板顶部总状态：明确告诉用户现在走到哪一步、能不能关页面
+  function renderStatus() {
+    if (!el.status) return;
+    var rs = state.runState;
+    var txt = '', cls = 'lk-status';
+    if (rs === 'idle') { txt = '未开始：先点「开始扫描」'; }
+    else if (rs === 'scanning') { txt = '扫描中…请稍候，不要关页面'; cls += ' lk-warn'; }
+    else if (rs === 'scanned') { txt = '扫描完成，尚未执行：核对命中人数后点「按扫描结果执行」'; cls += ' lk-warn'; }
+    else if (rs === 'running') { txt = '执行中，请勿关闭页面或刷新：当前 ' + (state.currentFlow ? (state.flows[state.currentFlow].label || '') : '…') + '，全部走完才算完成'; cls += ' lk-warn'; }
+    else if (rs === 'done') { txt = '✓ 全部完成（可导出看板，也可以关闭页面）'; cls += ' lk-ok'; }
+    else { txt = '未开始'; }
+    el.status.textContent = txt;
+    el.status.className = cls;
+  }
+
   function renderFlow(i) {
     var f = state.flows[i];
     var parts = [];
-    if (state.found[i]) parts.push('命中 ' + f.total + ' 位');
-    if (f.done) parts.push('已处理 ' + f.done + '/' + f.total);
-    if (f.ok) parts.push('成功 ' + f.ok);
-    if (f.bad) parts.push('有问题 ' + f.bad);
-    f.el.textContent = parts.length ? parts.join(' · ') : '未开始';
-    f.el.className = 'lk-st' + (f.bad ? ' lk-bad' : (f.ok ? ' lk-ok' : ''));
+    var rs = state.runState;
+    if (rs === 'done') {
+      // 全部完成：展示最终结果
+      if (state.found[i] || f.total) parts.push('命中 ' + f.total + ' 位');
+      if (f.done) parts.push('已处理 ' + f.done + '/' + f.total);
+      if (f.ok) parts.push('成功 ' + f.ok);
+      if (f.bad) parts.push('有问题 ' + f.bad);
+      f.el.textContent = parts.length ? parts.join(' · ') : '无需处理';
+      f.el.className = 'lk-st' + (f.bad ? ' lk-bad' : (f.ok ? ' lk-ok' : ''));
+      return;
+    }
+    if (rs === 'scanning') {
+      f.el.textContent = '扫描中…';
+      f.el.className = 'lk-st lk-warn';
+      return;
+    }
+    if (rs === 'running') {
+      var active = state.currentFlow === i;
+      if (!state.found[i] || !state.found[i].length) {
+        f.el.textContent = '未命中，已跳过';
+        f.el.className = 'lk-st';
+        return;
+      }
+      if (active) {
+        parts.push('处理中 ' + f.done + '/' + f.total);
+        if (f.bad) parts.push('有问题 ' + f.bad);
+        f.el.textContent = parts.join(' · ') + '（未完成）';
+        f.el.className = 'lk-st lk-warn';
+      } else {
+        // 还没轮到 / 已走过但全局未结束：不显示成功
+        f.el.textContent = '命中 ' + f.total + ' 位 · 待处理';
+        f.el.className = 'lk-st';
+      }
+      return;
+    }
+    // idle / scanned：只展示命中，不出现成功
+    if (state.found[i] && f.total) {
+      f.el.textContent = '命中 ' + f.total + ' 位 · 待执行';
+      f.el.className = 'lk-st';
+    } else if (state.found[i]) {
+      f.el.textContent = '命中 0 位';
+      f.el.className = 'lk-st';
+    } else {
+      f.el.textContent = '未开始';
+      f.el.className = 'lk-st';
+    }
   }
+  function paintFlows() { [1, 2, 3].forEach(renderFlow); }
 
   function busy(on) {
     RUNNING = on;
+    renderStatus();
     el.btnScan.disabled = on;
     el.btnRun.disabled = on || !state.found[1] && !state.found[2] && !state.found[3];
-    el.btnExport.disabled = on || !state.results.length;
+    el.btnExport.disabled = on || state.runState !== 'done' || !state.results.length;
   }
 
   // ---------- 扫描 ----------
@@ -732,7 +802,10 @@
     if (RUNNING) return;
     busy(true);
     state.results = [];
-    [1, 2, 3].forEach(function (i) { state.found[i] = null; state.flows[i] = { label: state.flows[i].label, total: 0, done: 0, ok: 0, bad: 0, el: state.flows[i].el }; renderFlow(i); });
+    state.runState = 'scanning';
+    state.currentFlow = 0;
+    [1, 2, 3].forEach(function (i) { state.found[i] = null; state.flows[i] = { label: state.flows[i].label, total: 0, done: 0, ok: 0, bad: 0, el: state.flows[i].el }; });
+    paintFlows();
     log('开始扫描三个客源池…');
     var SCAN_ERR = [];
     var i = 1;
@@ -740,6 +813,8 @@
       if (i > 3) {
         var failed = SCAN_ERR.filter(Boolean);
         if (failed.length === 3) {
+          state.runState = 'idle';
+          paintFlows();
           log('扫描失败：' + failed[0] + '。未命中任何客户，不要把这次结果当成「没有要捞的客户」。');
           busy(false);
           return;
@@ -747,6 +822,8 @@
         var t = (state.found[1] || []).length + (state.found[2] || []).length + (state.found[3] || []).length;
         log(t ? '扫描完成，共命中 ' + t + ' 位客户。确认无误后点「按扫描结果执行」。' : '扫描完成，三个流程均未匹配到客户。');
         if (failed.length) log('注意：有 ' + failed.length + ' 个流程扫描失败，结果可能不完整。');
+        state.runState = 'scanned';
+        [1, 2, 3].forEach(function (i) { if (SCAN_ERR[i]) { state.flows[i].el.textContent = '扫描失败：' + SCAN_ERR[i]; state.flows[i].el.className = 'lk-st lk-bad'; } });
         busy(false);
         return;
       }
@@ -795,7 +872,10 @@
     busy(true);
     state.results = [];
     MERGED = {};
-    [1, 2, 3].forEach(function (i) { state.flows[i].done = 0; state.flows[i].ok = 0; state.flows[i].bad = 0; renderFlow(i); });
+    state.runState = 'running';
+    state.currentFlow = 0;
+    [1, 2, 3].forEach(function (i) { state.flows[i].done = 0; state.flows[i].ok = 0; state.flows[i].bad = 0; });
+    paintFlows();
     log('开始执行…');
 
     var nameOf = {}, labelOf = {};
@@ -826,7 +906,7 @@
         f.ok = Object.keys(MERGED).filter(function (k) { return MERGED[k].flow === flow && MERGED[k].oks.length && !MERGED[k].bad; }).length;
         f.bad = Object.keys(MERGED).filter(function (k) { return MERGED[k].flow === flow && MERGED[k].bad; }).length;
       });
-      renderFlow(flow);
+      paintFlows();
     }
 
     var chain = Promise.resolve();
@@ -838,6 +918,7 @@
     // 流程二：合作客合作解除
     chain = chain.then(function () {
       if (!ids2.length) { log('流程二：未匹配到客户，已跳过'); return; }
+      state.currentFlow = 2; paintFlows();
       P = { mode: 'relieveCoop', kind: 'coopOrig', customerIds: ids2 };
       log('流程二：合作解除 ' + ids2.length + ' 位…');
       return runEach(ids2, function (id) { return relieveOne(id, 'coopOrig'); }).then(function (ops) { record(2, ops); });
@@ -846,6 +927,7 @@
     // 流程三：私客池合作取消
     chain = chain.then(function () {
       if (!ids3.length) { log('流程三：未匹配到客户，已跳过'); return; }
+      state.currentFlow = 3; paintFlows();
       P = { mode: 'relieveCoop', kind: 'privateCoop', customerIds: ids3 };
       log('流程三：合作取消 ' + ids3.length + ' 位…');
       return runEach(ids3, function (id) { return relieveOne(id, 'privateCoop'); }).then(function (ops) {
@@ -863,6 +945,8 @@
     chain = chain.then(function (leftOver) {
       ids1 = ids1.filter(function (id) { return (leftOver || []).indexOf(id) < 0; });
       if (!ids1.length) { log('流程一：未匹配到客户，已跳过'); return; }
+      [2, 3].forEach(function (n) { if (state.currentFlow === n) state.flows[n].done = state.flows[n].total; });
+      state.currentFlow = 1; paintFlows();
       P = { mode: 'markInvalid', customerIds: ids1 };
       log('流程一：标记无效 ' + ids1.length + ' 位…');
       return fn_markInvalidMany(ids1).then(function (ops) {
@@ -874,9 +958,22 @@
     });
 
     return chain.then(function () {
+      state.currentFlow = 0;
+      state.runState = 'done';        // 到这里才算全部完成
+      paintFlows();
+      // 重新归并 ok/bad 数字，供最终展示
+      [1, 2, 3].forEach(function (i) {
+        var ks = Object.keys(MERGED).filter(function (k) { return MERGED[k].flow === i; });
+        state.flows[i].done = ks.length;
+        state.flows[i].ok = ks.filter(function (k) { return MERGED[k].oks.length && !MERGED[k].bad; }).length;
+        state.flows[i].bad = ks.filter(function (k) { return !!MERGED[k].bad; }).length;
+      });
+      paintFlows();
       log('全部完成，可点「导出看板 HTML」。');
       busy(false);
     }, function (e) {
+      state.runState = 'idle';
+      paintFlows();
       log('执行中断：' + (e && e.message ? e.message : e));
       busy(false);
     });
@@ -1180,6 +1277,7 @@
   function boot() {
     if (!document.body) { setTimeout(boot, 300); return; }
     buildPanel();
+    renderStatus();
     log('已就绪。点「开始扫描」先看命中的客户，确认无误后点「执行」。');
     if (!window._CURRENT_USER_ || !window._CURRENT_USER_.userId) {
       log('提示：未读到登录人信息，可能未登录或页面还未加载完，请刷新页面后再试。');
