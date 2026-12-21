@@ -8,6 +8,8 @@
 // @grant        none
 // @run-at       document-idle
 // @noframes
+// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/贝壳客源捞回与推公解除.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/贝壳客源捞回与推公解除.user.js
 // ==/UserScript==
 
 /*
