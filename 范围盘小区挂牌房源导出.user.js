@@ -8,8 +8,8 @@
 // @match        https://house.link.lianjia.com/search/sale/default/gdiv_mt*
 // @grant        none
 // @run-at       document-idle
-// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/奥丁-范围盘小区挂牌房源导出.user.js
-// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/奥丁-范围盘小区挂牌房源导出.user.js
+// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/范围盘小区挂牌房源导出.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/范围盘小区挂牌房源导出.user.js
 // ==/UserScript==
 
 (function () {
