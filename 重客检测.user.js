@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         重客检测
 // @namespace    ke.coop.scan
-// @version      5.0.0
+// @version      5.1.0
 // @description  按分行+业务线（二手/租赁）扫描本人客源池，逐一用工号搜索合作人，找出「当前不可作为合作人」「无法与社区维护经理发起合作」等标识的同事，结果可导出 Excel / HTML 看板
 // @match        https://ke.link.lianjia.com/*
 // @match        https://*.ke.com/customer-infrastructure/*
@@ -16,10 +16,11 @@
 /*
 用法：
   1) 在已登录的贝壳客源页面打开脚本，右侧出现「重客」悬浮球，点开面板。
-  2) 在「① 业务线」里选一路：二手 / 租赁 / 全线。
-  3) 在「② 选择分行」的输入框里打分行名的任意几个字，弹出匹配的候选分行，点一下选中；
-     选中的分行显示在输入框下方，可继续输入下一个分行；输入框清空后即可输入下一个。
-  4) 已选分行确认无误后点「开始检测」，脚本会自动提取这些分行（按所选业务线）的工号并开始重客检测。
+  2) 在「① 选择分行」的输入框里打分行名的任意几个字，弹出匹配的候选分行，点一下分行名，
+     候选项里出现「二手 / 租赁」两个按钮，点哪个就按哪条线选中这个分行；
+     选中的分行显示在输入框下方（点「×」可移除并清掉它的工号），输入框清空后可继续输入下一个分行。
+  3) 「② 工号清单」随已选分行同步显示，也可以直接手工修改。
+  4) 点「开始检测」即开始重客检测。
   5) 检测完成后可导出 Excel 与 HTML 看板。
 
 说明：
@@ -2433,6 +2434,12 @@ function bytesToUtf8(bytes) {
 .zk-sug .ln{font-size:11px;color:#85898f;white-space:nowrap}
 .zk-sug .tip{padding:6px 10px;color:#85898f;font-size:12px;cursor:default}
 .zk-line .on{color:#d97745}
+.zk-sug .zk-mini{height:22px;padding:0 9px;border:1px solid #e8b596;border-radius:6px;background:#fff;color:#d97745;
+ font-size:11.5px;cursor:pointer;line-height:20px}
+.zk-sug .zk-mini:hover,.zk-sug .zk-mini.act{background:#ed9562;border-color:#ed9562;color:#fff}
+.zk-sug .zk-mini.used{opacity:.45;cursor:default;background:#f3f4f6;border-color:#dfe1e4;color:#85898f}
+.zk-sug .zk-mini:disabled{opacity:.35;cursor:not-allowed;background:#fff;border-color:#e3e5e8;color:#b6b9bd}
+.zk-sug .zk-mini+ .zk-mini{margin-left:4px}
 .zk-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
 .zk-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 6px 3px 10px;border-radius:14px;background:#fff4ec;
  border:1px solid #f2d5c2;color:#b35f34;font-size:12px;line-height:1.4}
@@ -3312,16 +3319,13 @@ function bytesToUtf8(bytes) {
 
     const self = sniffSelf();
     const saved = loadStore() || {};
-    const cfg = Object.assign({ line: 'es', picked: [], ids: '' }, saved.cfg || {});
+    const cfg = Object.assign({ picked: [], ids: '' }, saved.cfg || {});
 
     /* --- 元素 --- */
     const elStoreName = el('input', { type: 'text', placeholder: '输入分行名任意几个字，如「花木」「世纪公园」' });
     elStoreName.value = '';
     const elSug = el('div', { class: 'zk-sug' });
     const elChips = el('div', { class: 'zk-chips' });
-    const elLineEs = el('button', { class: 'on', type: 'button' }, ['只二手']);
-    const elLineZl = el('button', { type: 'button' }, ['只租赁']);
-    const elLineBoth = el('button', { type: 'button' }, ['两线合并']);
     const elBrokers = el('textarea', {
       style: 'width:100%;min-height:74px;border:1px solid #e3e5e8;border-radius:8px;padding:8px 10px;font:inherit;box-sizing:border-box;resize:vertical;font-size:12px',
       placeholder: '选择分行后点「开始检测」会自动生成工号，也可直接编辑',
@@ -3393,9 +3397,9 @@ function bytesToUtf8(bytes) {
 
     function currentCfg() {
       return {
-        line: elLineZl.classList.contains('on') ? 'zl' : (elLineBoth.classList.contains('on') ? 'both' : 'es'),
-        picked: picked.map((b) => b.display),
+        picked: picked.map((b) => ({ display: b.display, line: b.line })),
         ids: elIds.value,
+        brokersText: elBrokers.value,
       };
     }
     function persist() { saveStore({ ts: Date.now(), cfg: currentCfg() }); }
@@ -3414,11 +3418,9 @@ function bytesToUtf8(bytes) {
     elBrokers.addEventListener('input', () => { refreshBrokerCount(); persistSoon(); });
     elIds.addEventListener('input', persistSoon);
 
-    function currentLine() {
-      return elLineZl.classList.contains('on') ? 'zl' : (elLineBoth.classList.contains('on') ? 'both' : 'es');
-    }
+    function lineLabel(line) { return line === 'es' ? '二手' : (line === 'zl' ? '租赁' : '二手+租赁'); }
 
-    /* ---------- 内置名单加载与分行选择 ---------- */
+    /* ---------- 内置名单加载 ---------- */
     async function ensureRoster() {
       if (ROSTER_MAP) return ROSTER_MAP;
       elRosterInfo.textContent = '正在加载内置名单…';
@@ -3433,64 +3435,116 @@ function bytesToUtf8(bytes) {
       }
     }
 
-    function lineTextOf(b) {
-      const parts = [];
-      if (b.es) parts.push('二手');
-      if (b.zl) parts.push('租赁');
-      return parts.join(' / ') || '—';
-    }
-
-    /** 已选分行（按显示名保存；切换业务线时会按名单重新核对有没有该线的工号） */
+    /** 已选分行（每个分行带自己的业务线：es=二手 / zl=租赁；按显示名 + 业务线保存） */
     let picked = [];
-    const savedNames = Array.isArray(cfg.picked) ? cfg.picked.slice() : [];
+    const savedItems = Array.isArray(cfg.picked) ? cfg.picked.slice() : [];
+    /** 工号清单是否已由已选分行生成（生成后不再自动覆盖用户手改的内容） */
+    let brokersSynced = false;
+
+    function syncBrokers() {
+      if (!ROSTER_MAP || !picked.length) {
+        elBrokers.value = '';
+        brokersSynced = false;
+        refreshBrokerCount();
+        return;
+      }
+      const selfCode = sniffSelf().code;
+      const codes = new Map();        // code -> name
+      const notes = [];
+      let droppedSelf = 0;
+      picked.forEach((b) => {
+        const r = branchPeople(ROSTER_MAP, b, b.line);
+        if (r.missing) { notes.push(b.display + '：没有「' + lineLabel(b.line) + '」线的同事'); return; }
+        r.list.forEach((p) => {
+          if (selfCode && p.code === String(selfCode)) { droppedSelf++; return; }
+          if (!codes.has(p.code)) codes.set(p.code, p.name);
+        });
+      });
+      elBrokers.value = [...codes.entries()].map(([code, name]) => code + ' ' + name).join('\n');
+      brokersSynced = true;
+      elStoreInfo.textContent = '已选 ' + picked.length + ' 个分行，共 ' + codes.size + ' 个工号'
+        + (droppedSelf ? '（已排除本人）' : '')
+        + (notes.length ? '；' + notes.join('；') : '');
+      refreshBrokerCount();
+    }
 
     function renderChips() {
       elChips.innerHTML = '';
       if (!picked.length) {
         elChips.appendChild(el('span', { class: 'zk-empty-chip' }, ['还没有选分行']));
-        return;
       }
       picked.forEach((b, i) => {
-        const line = currentLine();
-        const noLine = !branchPeople(ROSTER_MAP, b, line).list.length;
-        const chip = el('span', { class: 'zk-chip' + (noLine ? ' none' : ''), title: noLine ? '该分行没有这条业务线的同事' : (b.es || '') + ' ' + (b.zl || '') }, [
-          b.display + (noLine ? '（无该线）' : ''),
+        const chip = el('span', { class: 'zk-chip', title: (b.line === 'es' ? b.es : b.zl) || '' }, [
+          b.display + '·' + lineLabel(b.line),
           el('span', { class: 'x', title: '移除' }, ['×']),
         ]);
         chip.lastChild.addEventListener('click', () => {
           picked.splice(i, 1);
           renderChips();
+          syncBrokers();
           persist();
         });
         elChips.appendChild(chip);
       });
     }
 
+    /* ---------- 输入框候选：先选分行，再在行内点「二手 / 租赁」 ---------- */
     let sugItems = [];
     let sugIndex = -1;
+    let sugBranch = null;          // 已展开业务线按钮的候选分行
+    let sugLine = null;            // 已悬停的业务线
 
     function hideSug() {
       elSug.classList.remove('show');
       elSug.innerHTML = '';
       sugItems = [];
       sugIndex = -1;
+      sugBranch = null;
+      sugLine = null;
+    }
+
+    function pickLine(line) {
+      if (!sugBranch) return;
+      pickBranch(sugBranch, line);
     }
 
     function renderSug() {
       elSug.innerHTML = '';
-      sugIndex = -1;
       if (!sugItems.length) { hideSug(); return; }
-      const line = currentLine();
       sugItems.forEach((b, i) => {
-        const noLine = !branchPeople(ROSTER_MAP, b, line).list.length;
-        const row = el('div', { title: (b.es || '') + (b.es && b.zl ? '　' : '') + (b.zl || '') }, [
-          el('span', { class: 'nm' }, [b.display + (noLine ? '（无这条业务线）' : '')]),
-          el('span', { class: 'ln' }, ['可用：' + lineTextOf(b)]),
-        ]);
-        row.addEventListener('mousedown', (e) => {        // mousedown 先于输入框 blur 触发
+        const expanded = sugBranch && sugBranch.base === b.base;
+        const row = el('div', { class: (expanded || (!sugBranch && i === sugIndex)) ? 'act' : '', title: (b.es || '') + (b.es && b.zl ? '　' : '') + (b.zl || '') });
+        row.appendChild(el('span', { class: 'nm' }, [b.display]));
+        if (expanded) {
+          [['es', '二手'], ['zl', '租赁']].forEach(([line, label]) => {
+            const has = line === 'es' ? !!b.es : !!b.zl;
+            const existing = picked.some((p) => p.base === b.base && p.line === line);
+            const btn = el('button', {
+              type: 'button',
+              class: 'zk-mini' + (sugLine === line ? ' act' : '') + (existing ? ' used' : ''),
+              title: has ? (existing ? '已选' : '选这个分行的' + label) : '该分行没有' + label + '同事',
+            }, [label]);
+            if (!has) btn.disabled = true;
+            if (has && !existing) {
+              btn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); pickLine(line); });
+              btn.addEventListener('mouseenter', () => {
+                if (sugLine !== line) { sugLine = line; renderSug(); }
+              });
+            }
+            row.appendChild(btn);
+          });
+        } else {
+          row.appendChild(el('span', { class: 'ln' }, [lineTextOf(b)]));
+        }
+        // 鼠标移到其他行时切换当前展开的分行；未展开时展开当前行
+        row.addEventListener('mouseenter', () => {
+          if (!sugBranch || sugBranch.base !== b.base) { sugBranch = b; sugLine = null; renderSug(); }
+        });
+        row.addEventListener('mousedown', (e) => {
+          if (e.target && e.target.tagName === 'BUTTON') return;
           e.preventDefault();
-          e.stopPropagation();
-          pickBranch(b);
+          if (!sugBranch || sugBranch.base !== b.base) { sugBranch = b; sugLine = null; renderSug(); }
+          elStoreName.focus();
         });
         elSug.appendChild(row);
       });
@@ -3502,16 +3556,19 @@ function bytesToUtf8(bytes) {
       if (!q) { hideSug(); return; }
       if (!ROSTER_MAP) return;
       const idx = buildBranchIndex(ROSTER_MAP);
-      const own = normGroup(stripLineSuffix(q));
-      sugItems = searchBranches(idx, q, 12).filter((b) =>
-        b.base !== own || !picked.some((p) => p.base === b.base));
+      sugItems = searchBranches(idx, q, 12);
+      if (sugIndex >= sugItems.length) sugIndex = sugItems.length - 1;
+      if (sugIndex < 0) sugIndex = 0;
+      if (sugBranch && !sugItems.some((b) => b.base === sugBranch.base)) sugBranch = null;
       renderSug();
     }
 
-    function pickBranch(b) {
-      if (!picked.some((p) => p.base === b.base)) {
-        picked.push(b);
+    function pickBranch(b, line) {
+      const key = b.base + '|' + line;
+      if (!picked.some((p) => (p.base + '|' + p.line) === key)) {
+        picked.push(Object.assign({}, b, { line }));
         renderChips();
+        syncBrokers();
         persist();
       }
       elStoreName.value = '';            // 清空输入框，可以继续输下一个分行
@@ -3519,10 +3576,29 @@ function bytesToUtf8(bytes) {
       elStoreName.focus();
     }
 
-    function moveSug(step) {
+    /** ↑↓：未展开时切换候选行；已展开时在「二手 / 租赁」按钮之间切换 */
+    function stepSug(step) {
       if (!sugItems.length) return;
-      sugIndex = (sugIndex + step + sugItems.length) % sugItems.length;
-      [...elSug.children].forEach((c, i) => c.classList.toggle('act', i === sugIndex));
+      if (!sugBranch) {
+        const n = sugItems.length;
+        sugIndex = (sugIndex < 0 ? (step > 0 ? 0 : n - 1) : sugIndex + step + n) % n;
+        renderSug();
+        return;
+      }
+      const b = sugBranch;
+      const avail = [];
+      if (b.es) avail.push('es');
+      if (b.zl) avail.push('zl');
+      if (!avail.length) return;
+      const cur = avail.indexOf(sugLine);
+      sugLine = avail[(cur + step + avail.length) % avail.length];
+      renderSug();
+    }
+
+    function collapseAndClear() {
+      elStoreName.value = '';
+      hideSug();
+      elStoreName.focus();
     }
 
     let sugTimer = null;
@@ -3532,82 +3608,45 @@ function bytesToUtf8(bytes) {
       }).catch(() => {});
     });
     elStoreName.addEventListener('input', () => {
+      sugBranch = null;
+      sugLine = null;
       clearTimeout(sugTimer);
       sugTimer = setTimeout(() => {
         ensureRoster().then(updateSug).catch(() => {});
       }, 120);
     });
     elStoreName.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowDown') { e.preventDefault(); moveSug(1); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); moveSug(-1); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); stepSug(1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); stepSug(-1); }
       else if (e.key === 'Enter') {
         e.preventDefault();
-        const b = sugIndex >= 0 ? sugItems[sugIndex] : (sugItems.length === 1 ? sugItems[0] : null);
-        if (b) pickBranch(b);
-        else if (sugIndex < 0 && !sugItems.length) hideSug();
-      } else if (e.key === 'Escape') { hideSug(); }
+        if (sugBranch) {
+          const line = sugLine || (sugBranch.es && !sugBranch.zl ? 'es' : (sugBranch.zl && !sugBranch.es ? 'zl' : null));
+          if (line) pickLine(line);
+          return;
+        }
+        const b = sugItems[sugIndex >= 0 ? sugIndex : 0] || null;
+        if (b) { sugBranch = b; sugLine = b.es ? 'es' : 'zl'; renderSug(); }
+      } else if (e.key === 'Escape') {
+        if (sugBranch) { sugBranch = null; sugLine = null; renderSug(); }
+        else { elStoreName.value = ''; hideSug(); }
+      }
     });
     elStoreName.addEventListener('blur', () => { setTimeout(hideSug, 150); });
 
-    /* ---------- 从已选分行取工号（开始检测时自动执行） ---------- */
-    async function collectBrokersFromPicked() {
-      if (!picked.length) { toast('请先在输入框里输入分行名并选中分行'); elStoreName.focus(); return null; }
-      let map;
-      try {
-        map = await ensureRoster();
-        // 内置名单会随脚本更新，按当前名单重新核对每个已选分行的业务线
-        const idx = buildBranchIndex(map);
-        picked = picked.map((b) => idx.branches.find((x) => x.base === b.base || x.display === b.display) || b);
-      } catch (e) { toast('名单加载失败'); return null; }
-
-      const line = currentLine();
-      const selfCode = sniffSelf().code;
-      const codes = new Map();        // code -> name
-      const notes = [];
-      let droppedSelf = 0;
-      picked.forEach((b) => {
-        const r = branchPeople(map, b, line);
-        if (r.missing) { notes.push(b.display + '：没有「' + (line === 'es' ? '二手' : line === 'zl' ? '租赁' : '二手/租赁') + '」线'); return; }
-        r.list.forEach((p) => {
-          if (selfCode && p.code === String(selfCode)) { droppedSelf++; return; }
-          if (!codes.has(p.code)) codes.set(p.code, p.name);
-        });
-      });
-      if (!codes.size) {
-        elStoreInfo.textContent = '✗ 所选分行在当前业务线下没有可检测的工号' + (notes.length ? '（' + notes.join('；') + '）' : '');
-        toast('所选分行没有该业务线的同事');
-        return null;
-      }
-      const text = [...codes.entries()].map(([code, name]) => code + ' ' + name).join('\n');
-      elBrokers.value = text;
-      const lineName = line === 'es' ? '二手' : (line === 'zl' ? '租赁' : '二手+租赁');
-      elStoreInfo.textContent = '✓ ' + lineName + '：' + picked.length + ' 个分行，共 ' + codes.size + ' 个工号'
-        + (droppedSelf ? '（已排除本人）' : '')
-        + (notes.length ? '；' + notes.join('；') : '');
-      refreshBrokerCount();
-      persist();
-      return text;
+    function lineTextOf(b) {
+      const parts = [];
+      if (b.es) parts.push('二手');
+      if (b.zl) parts.push('租赁');
+      return parts.join(' / ') || '—';
     }
-
-    function switchLine(which) {
-      elLineEs.classList.toggle('on', which === 'es');
-      elLineZl.classList.toggle('on', which === 'zl');
-      elLineBoth.classList.toggle('on', which === 'both');
-      renderChips();
-      if (sugItems.length) renderSug();
-      persist();
-    }
-    elLineEs.addEventListener('click', () => switchLine('es'));
-    elLineZl.addEventListener('click', () => switchLine('zl'));
-    elLineBoth.addEventListener('click', () => switchLine('both'));
-    switchLine(cfg.line === 'zl' ? 'zl' : (cfg.line === 'both' ? 'both' : 'es'));
 
     refreshBrokerCount();
-    elModeTag.textContent = '提示：名单已内置（分线版）。输入分行名任意几个字，点候选项选中；选好后点「开始检测」。';
+    elModeTag.textContent = '提示：输入分行名任意几个字，选出分行后在弹出选项里点「二手」或「租赁」；选好后点「开始检测」。';
 
     elBtnRun.addEventListener('click', async () => {
       if (RUN.running) return;
-      if (!picked.length) { toast('请先在输入框里输入分行名并选中分行'); elStoreName.focus(); return; }
+      if (!picked.length) { toast('请先在输入框里输入分行名并选择二手/租赁'); elStoreName.focus(); return; }
       if (!canScanHere()) {
         toast('请在已登录的贝壳客源页面打开本脚本后再检测');
         return;
@@ -3616,9 +3655,15 @@ function bytesToUtf8(bytes) {
       elBtnStop.disabled = false;
       elLog.innerHTML = '';
       try {
-        const brokersText = await collectBrokersFromPicked();
-        if (!brokersText) { elBtnRun.disabled = false; elBtnStop.disabled = true; return; }
-        await runScan({ brokersText, ids: parseIds(elIds.value) }, ui);
+        // 工号清单在选分行时已同步；若为空（未生成或已被清空）则再按已选分行生成一次
+        if (!elBrokers.value.trim()) syncBrokers();
+        if (!elBrokers.value.trim()) {
+          toast('所选分行下的工号为空，请在工号清单里手工填写');
+          elBtnRun.disabled = false;
+          elBtnStop.disabled = true;
+          return;
+        }
+        await runScan({ brokersText: elBrokers.value, ids: parseIds(elIds.value) }, ui);
       } finally {
         renderStat();
       }
@@ -3629,18 +3674,14 @@ function bytesToUtf8(bytes) {
 
     const body = el('div', { class: 'zk-body' }, [
       el('div', { class: 'zk-field' }, [
-        el('label', null, ['① 业务线']),
-        el('div', { class: 'zk-seg' }, [elLineEs, elLineZl, elLineBoth]),
-      ]),
-      el('div', { class: 'zk-field', style: 'margin-top:11px' }, [
-        el('label', null, ['② 选择分行（输入分行名任意几个字，点候选项选中）']),
+        el('label', null, ['① 选择分行（输入分行名任意几个字，点分行选二手/租赁）']),
         el('div', { style: 'position:relative' }, [elStoreName, elSug]),
         elChips,
         elStoreInfo,
         elModeTag,
       ]),
       el('div', { class: 'zk-field', style: 'margin-top:11px' }, [
-        el('label', null, ['③ 工号清单（开始检测时自动生成，可手工增删）']),
+        el('label', null, ['② 工号清单（随已选分行同步，可手工修改）']),
         elBrokers,
         elBrokerCount,
       ]),
@@ -3678,19 +3719,28 @@ function bytesToUtf8(bytes) {
     ensureRoster().then((map) => {
       const idx = buildBranchIndex(map);
       picked = [];
-      savedNames.forEach((n) => {
-        const b = idx.branches.find((x) => x.display === n);
-        if (b && !picked.some((p) => p.base === b.base)) picked.push(b);
+      savedItems.forEach((it) => {
+        const display = typeof it === 'string' ? it : it.display;
+        const line = typeof it === 'string' ? 'es' : it.line;
+        const b = idx.branches.find((x) => x.display === display);
+        if (b && !picked.some((p) => p.base === b.base && p.line === line)) picked.push(Object.assign({}, b, { line }));
       });
       renderChips();
-      if (savedNames.length && !picked.length) {
+      if (picked.length) {
+        if (cfg.brokersText) { elBrokers.value = cfg.brokersText; brokersSynced = true; refreshBrokerCount(); }
+        else syncBrokers();
+      } else if (savedItems.length) {
         elStoreInfo.textContent = '上次选的分行在内置名单里找不到了，请重新选择';
+        elBrokers.value = '';
+        refreshBrokerCount();
+      } else {
+        elBrokers.value = '';
+        refreshBrokerCount();
       }
     }).catch(() => { renderChips(); });
 
     renderStat();
   }
-
   /* ==================== 10. 启动 ==================== */
   function boot() {
     if (window[KEY_FLAG]) return;
