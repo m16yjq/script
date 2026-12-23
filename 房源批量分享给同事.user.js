@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         房源批量分享+按名单发给同事
 // @namespace    https://moma.ke.com/
-// @version      2.13.0
+// @version      2.13.1
 // @description  在房源详情页点开右侧「IM 分享」Tab 后，用内置同事名单按分行分组批量勾选并转发房源卡片，逐个核对投递结果。
 // @author       有你真好
 // @match        https://house.link.lianjia.com/housedel/view*
@@ -1423,12 +1423,12 @@
   ].join('\n');
 // ========== 二、悬浮按钮与面板 ==========
   var CSS = ''
-    + '#ljhs-ball{position:fixed;right:18px;bottom:210px;z-index:2147483000;width:54px;height:54px;border-radius:50%;'
+    + '#ljhs-ball{position:fixed;right:18px;bottom:210px;z-index:2147483647;width:54px;height:54px;border-radius:50%;'
     + 'background:linear-gradient(135deg,#00ae66,#008a52);color:#fff;font-size:13px;line-height:1.15;text-align:center;'
     + 'display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.22);'
     + 'font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;user-select:none;touch-action:none;cursor:grab}'
     + '#ljhs-ball:hover{filter:brightness(1.06)}'
-    + '#ljhs-panel{position:fixed;right:18px;bottom:274px;z-index:2147483001;width:400px;max-height:72vh;overflow:auto;'
+    + '#ljhs-panel{position:fixed;right:18px;bottom:274px;z-index:2147483646;width:400px;max-height:72vh;overflow:auto;'
     + 'background:#fff;border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.22);'
     + 'font:13px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#222;display:none}'
     + '#ljhs-panel.on{display:block}'
@@ -2548,13 +2548,25 @@
 
     var ball = el('div', { id: 'ljhs-ball', html: '房源<br>分享', title: '房源批量分享（可拖动改位置）' });
     var panel = el('div', { id: 'ljhs-panel' });
-    document.body.appendChild(ball);
-    document.body.appendChild(panel);
+    var host = document.body || document.documentElement;
+    host.appendChild(ball);
+    host.appendChild(panel);
     renderPanel();
 
-    // 等页面其它脚本把悬浮元素挂上来再定位
-    setTimeout(function () { placeBall(ball, panel); }, 800);
-    setTimeout(function () { placeBall(ball, panel); }, 2500);
+    // 等页面其它脚本把悬浮元素挂上来再定位（页面加载慢时多试几次）
+    var tries = 0;
+    var reposition = function () {
+      placeBall(ball, panel);
+      if (++tries < 8) setTimeout(reposition, tries < 4 ? 800 : 2000);
+    };
+    reposition();
+    // 球被页面清掉/覆盖时重新挂上
+    setInterval(function () {
+      if (!document.getElementById('ljhs-ball')) {
+        host.appendChild(ball);
+        placeBall(ball, panel);
+      }
+    }, 3000);
     window.addEventListener('resize', function () { placeBall(ball, panel); });
     makeDraggable(ball);
     setTimeout(function () { syncPanel(ball); }, 300);
@@ -2942,4 +2954,208 @@
       sd.push('<cols>');
       for (var w = 0; w < spec.widths.length && w < nCols; w++) {
         sd.push('<col min="' + (w + 1) + '" max="' + (w + 1) + '" width="'
-          + spec.widths[w
+          + spec.widths[w] + '" customWidth="1"/>');
+      }
+      sd.push('</cols>');
+    }
+    sd.push('<sheetData>');
+
+    // 标题行
+    if (hasTitle) {
+      sd.push('<row r="1" ht="26" customHeight="1">');
+      sd.push('<c r="A1" s="1" t="inlineStr"><is><t xml:space="preserve">'
+        + xlsxXmlEsc(spec.title) + '</t></is></c>');
+      sd.push('</row>');
+    }
+    // 表头行
+    if (spec.headers && spec.headers.length) {
+      sd.push('<row r="' + headRow + '" ht="20" customHeight="1">');
+      for (var h = 0; h < spec.headers.length; h++) {
+        sd.push('<c r="' + xlsxColName(h) + headRow + '" s="2" t="inlineStr"><is><t xml:space="preserve">'
+          + xlsxXmlEsc(spec.headers[h]) + '</t></is></c>');
+      }
+      sd.push('</row>');
+    }
+    // 数据行
+    for (var r = 0; r < rows.length; r++) {
+      var rn = headRow + 1 + r;
+      sd.push('<row r="' + rn + '">');
+      var row = rows[r];
+      for (var c = 0; c < row.length; c++) {
+        var v = row[c];
+        if (v === null || v === undefined || v === '') continue;
+        sd.push('<c r="' + xlsxColName(c) + rn + '" s="3" t="inlineStr"><is><t xml:space="preserve">'
+          + xlsxXmlEsc(v) + '</t></is></c>');
+      }
+      sd.push('</row>');
+    }
+    sd.push('</sheetData>');
+    // 合并单元格
+    if (merges.length) {
+      sd.push('<mergeCells count="' + merges.length + '">');
+      for (var mg = 0; mg < merges.length; mg++) {
+        var m = merges[mg];
+        sd.push('<mergeCell ref="' + xlsxColName(m.c1 - 1) + m.r1 + ':'
+          + xlsxColName(m.c2 - 1) + m.r2 + '"/>');
+      }
+      sd.push('</mergeCells>');
+    }
+    sd.push('</worksheet>');
+    var sheetXml = sd.join('');
+
+    // ---- styles.xml ----
+    // s=1 标题：加粗、字号14、水平+垂直居中
+    // s=2 表头：加粗、居中、有边框
+    // s=3 数据：居中、有边框
+    var styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      + '<fonts count="3">'
+      + '<font><sz val="11"/><name val="微软雅黑"/></font>'
+      + '<font><b/><sz val="14"/><name val="微软雅黑"/></font>'
+      + '<font><b/><sz val="11"/><name val="微软雅黑"/></font>'
+      + '</fonts>'
+      + '<fills count="3">'
+      + '<fill><patternFill patternType="none"/></fill>'
+      + '<fill><patternFill patternType="gray125"/></fill>'
+      + '<fill><patternFill patternType="solid"><fgColor rgb="FFF0F2F5"/><bgColor indexed="64"/></patternFill></fill>'
+      + '</fills>'
+      + '<borders count="2">'
+      + '<border><left/><right/><top/><bottom/><diagonal/></border>'
+      + '<border>'
+      + '<left style="thin"><color rgb="FFB0B0B0"/></left>'
+      + '<right style="thin"><color rgb="FFB0B0B0"/></right>'
+      + '<top style="thin"><color rgb="FFB0B0B0"/></top>'
+      + '<bottom style="thin"><color rgb="FFB0B0B0"/></bottom>'
+      + '<diagonal/></border>'
+      + '</borders>'
+      + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+      + '<cellXfs count="4">'
+      // 0 默认
+      + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+      // 1 标题：加粗14 居中
+      + '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"'
+      + ' applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+      // 2 表头：加粗 居中 底纹 边框
+      + '<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1"'
+      + ' applyFill="1" applyBorder="1" applyAlignment="1">'
+      + '<alignment horizontal="center" vertical="center"/></xf>'
+      // 3 数据：居中 边框
+      + '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"'
+      + ' applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+      + '</cellXfs>'
+      + '<cellStyles count="1"><cellStyle name="常规" xfId="0" builtinId="0"/></cellStyles>'
+      + '</styleSheet>';
+
+    // ---- 其余文件 ----
+    var contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+      + '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+      + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+      + '</Types>';
+
+    var rootRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+      + '</Relationships>';
+
+    var wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+      + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+      + '</Relationships>';
+
+    var workbook = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+      + ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      + '<sheets><sheet name="转发结果" sheetId="1" r:id="rId1"/></sheets>'
+      + '</workbook>';
+
+    var files = {
+      '[Content_Types].xml': { bytes: xlsxUtf8(contentTypes) },
+      '_rels/.rels': { bytes: xlsxUtf8(rootRels) },
+      'xl/workbook.xml': { bytes: xlsxUtf8(workbook) },
+      'xl/_rels/workbook.xml.rels': { bytes: xlsxUtf8(wbRels) },
+      'xl/styles.xml': { bytes: xlsxUtf8(styles) },
+      'xl/worksheets/sheet1.xml': { bytes: xlsxUtf8(sheetXml) }
+    };
+    return xlsxZip(files);
+  }
+
+  function xlsxDownload(spec, fileName) {
+    var bytes = xlsxBuild(spec);
+    var blob = new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 8000);
+  }
+// ========== 七、表格标题（楼盘名-房源编号） ==========
+
+  // 从当前页面 URL 里解析房源信息。
+  // IM 分享页的地址形如：
+  //   https://im.ke.com/?transmitHousingData={"houseCode":"107117073570","houseName":"上海滩新昌城",...}
+  function houseInfoFromUrl() {
+    var out = { houseName: '', houseCode: '' };
+    var search = '';
+    try { search = location.search || ''; } catch (e) { return out; }
+    if (!search) return out;
+    var m = search.match(/[?&]transmitHousingData=([^&]*)/);
+    if (!m) return out;
+    var raw = m[1];
+    try { raw = decodeURIComponent(raw); } catch (e) {}
+    var data = null;
+    try { data = JSON.parse(raw); } catch (e) {
+      // 平台有时会把 JSON 再 URL 编码一次
+      try { data = JSON.parse(decodeURIComponent(raw)); } catch (e2) { data = null; }
+    }
+    if (data && typeof data === 'object') {
+      out.houseName = String(data.houseName || data.communityName || data.title || '').trim();
+      out.houseCode = String(data.houseCode || data.housedelCode || '').trim();
+    }
+    return out;
+  }
+
+  // 详情页兜底：URL 上的 housedelCode + 页面上的楼盘名
+  function houseInfoFromDetailPage() {
+    var out = { houseName: '', houseCode: '' };
+    try {
+      var m = (location.search || '').match(/[?&]housedelCode=([^&]+)/);
+      if (m) out.houseCode = decodeURIComponent(m[1]);
+    } catch (e) {}
+    try {
+      var el = document.querySelector('.dianping-content') || document.querySelector('h1');
+      if (el) out.houseName = (el.innerText || '').trim().split('\n')[0].trim();
+    } catch (e) {}
+    return out;
+  }
+
+  // 取当前页面能识别到的房源信息
+  function currentHouseInfo() {
+    var a = houseInfoFromUrl();
+    if (a.houseName && a.houseCode) return a;
+    var b = houseInfoFromDetailPage();
+    return {
+      houseName: a.houseName || b.houseName,
+      houseCode: a.houseCode || b.houseCode
+    };
+  }
+
+  // 表格首行标题：自动识别「楼盘名-房源编号」，识别不到楼盘名时只用编号
+  function buildSheetTitle() {
+    var info = currentHouseInfo();
+    var name = info.houseName || '';
+    var code = info.houseCode || '';
+    if (!name && !code) return '';
+    if (name && code) return name + '-' + code;
+    return code || name;
+  }
