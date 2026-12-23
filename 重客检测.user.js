@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         重客检测
 // @namespace    ke.coop.scan
-// @version      5.1.0
+// @version      5.2.0
 // @description  按分行+业务线（二手/租赁）扫描本人客源池，逐一用工号搜索合作人，找出「当前不可作为合作人」「无法与社区维护经理发起合作」等标识的同事，结果可导出 Excel / HTML 看板
 // @match        https://ke.link.lianjia.com/*
 // @match        https://*.ke.com/customer-infrastructure/*
@@ -2841,16 +2841,129 @@ function bytesToUtf8(bytes) {
   }
   function clearStore() { try { localStorage.removeItem(CONF.STORE_KEY); } catch (e) {} }
 
+  /* 登录态里的经纪人信息：各端存放位置不统一，依次从本地存储、Cookie、页面全局变量里找 */
+  const SELF_NAME_HINT = {};   // 工号 -> 姓名（内置名单 / 接口补查）
+
+  let ROSTER_CODE_NAME = null;
+  function rosterNameOf(code) {
+    const c = String(code || '');
+    if (!c) return '';
+    if (SELF_NAME_HINT[c]) return SELF_NAME_HINT[c];
+    const map = BUILTIN_ROSTER && BUILTIN_ROSTER.map;
+    if (!map) return '';
+    if (!ROSTER_CODE_NAME) {
+      ROSTER_CODE_NAME = new Map();
+      map.forEach((list) => list.forEach((p) => {
+        if (!ROSTER_CODE_NAME.has(String(p.code))) ROSTER_CODE_NAME.set(String(p.code), p.name);
+      }));
+    }
+    return ROSTER_CODE_NAME.get(c) || '';
+  }
+
+  function pickSelfFrom(obj, depth) {
+    if (!obj || typeof obj !== 'object' || depth > 4) return null;
+    if (Array.isArray(obj)) {
+      let best = null;
+      for (let i = 0; i < obj.length && i < 20; i++) {
+        const r = pickSelfFrom(obj[i], depth + 1);
+        if (r && r.code && r.name) return r;
+        if (r && (r.name || r.code) && !best) best = r;
+      }
+      return best;
+    }
+    const flat = {};
+    Object.keys(obj).forEach((k) => {
+      const v = obj[k];
+      if (v == null || typeof v === 'object' || typeof v === 'function') return;
+      const s = String(v).trim();
+      if (s && s !== 'null' && s !== 'undefined') flat[k.toLowerCase()] = s;
+    });
+    const take = (keys) => {
+      for (let i = 0; i < keys.length; i++) if (flat[keys[i]]) return flat[keys[i]];
+      return '';
+    };
+    const code = take(['usercode', 'employeeno', 'employeecode', 'empcode', 'staffcode', 'jobnumber', 'jobno', 'userno', 'ucicode']);
+    const strongName = take(['realname', 'username', 'employeename', 'empname', 'staffname', 'fullname', 'truename', 'user_name', 'real_name']);
+    const weakName = take(['name', 'nickname', 'displayname']);
+    let best = null;
+    if (code && (strongName || weakName)) best = { code, name: strongName || weakName };
+    else if (strongName) best = { code, name: strongName };
+    else if (code) best = { code, name: '' };
+    if (best && best.code && best.name) return best;
+    Object.keys(obj).forEach((k) => {
+      if (best && best.code && best.name) return;
+      const v = obj[k];
+      if (v && typeof v === 'object') {
+        const r = pickSelfFrom(v, depth + 1);
+        if (r && ((r.code && r.name) || (!best && (r.name || r.code)))) best = r;
+      }
+    });
+    return best;
+  }
+
+  function selfFromRaw(raw) {
+    if (raw == null) return null;
+    let s = String(raw).trim();
+    if (!s) return null;
+    if (s.charAt(0) !== '{' && s.charAt(0) !== '[') {
+      try {
+        const d = decodeURIComponent(s);
+        if (d.charAt(0) === '{' || d.charAt(0) === '[') s = d;
+      } catch (e) {}
+    }
+    if (s.charAt(0) !== '{' && s.charAt(0) !== '[') return null;
+    try { return pickSelfFrom(JSON.parse(s), 0); } catch (e) { return null; }
+  }
+
   function sniffSelf() {
     let code = '', name = '';
+    const merge = (r, strict) => {
+      if (!r) return;
+      if (strict && !(r.code && r.name)) return;
+      if (!code && r.code) code = String(r.code);
+      if (!name && r.name) name = String(r.name);
+    };
+    const stores = [];
+    try { stores.push(sessionStorage, localStorage); } catch (e) {}
+    stores.forEach((st) => {
+      if (!st) return;
+      try {
+        ['userInfo', 'user_info', 'user', 'loginUser', 'login_user', 'currentUser', 'ucUser', 'keUser', 'lianjiaUser', 'employeeInfo', 'staffInfo'].forEach((k) => {
+          try { merge(selfFromRaw(st.get(k)), false); } catch (e) {}
+        });
+        for (let i = 0; i < st.length; i++) {
+          const k = st.key(i);
+          if (!k || /^zk_/i.test(k)) continue;
+          if (!/user|login|staff|employ|account|self|uc/i.test(k)) continue;
+          const v = st.getItem(k);
+          if (v && v.length < 20000) merge(selfFromRaw(v), true);
+        }
+      } catch (e) {}
+    });
     try {
-      const raw = sessionStorage.getItem('userInfo') || localStorage.getItem('userInfo');
-      if (raw) {
-        const o = JSON.parse(raw);
-        code = String(o.userCode || o.employeeNo || o.code || '');
-        name = o.name || o.userName || '';
-      }
+      String(document.cookie || '').split(';').forEach((part) => {
+        const idx = part.indexOf('=');
+        if (idx < 0) return;
+        const k = part.slice(0, idx).trim();
+        const v = part.slice(idx + 1).trim();
+        if (!v || !/user|login|staff|employ|name|uc/i.test(k)) return;
+        const r = selfFromRaw(v);
+        if (r) merge(r, true);
+        else if (/username|realname|employeename|staffname/i.test(k) && !/^\d+$/.test(v)) {
+          try { if (!name) name = decodeURIComponent(v); } catch (e) { if (!name) name = v; }
+        }
+      });
     } catch (e) {}
+    try {
+      const g = window;
+      ['userInfo', '__USER_INFO__', 'USER_INFO', 'currentUser', '__INITIAL_STATE__', '__NUXT__', 'LJ_USER', 'lianjiaUser', 'keUser', 'g_userInfo', 'USER', 'user'].forEach((k) => {
+        try {
+          const v = g[k];
+          if (v && typeof v === 'object') merge(pickSelfFrom(v, 0), true);
+        } catch (e) {}
+      });
+    } catch (e) {}
+    if (code && !name) name = rosterNameOf(code);
     const m = document.cookie.match(/(?:^|;\s*)(?:lianjia_ssid|lianjia_uuid|ucid|UCID)=([^;]+)/);
     return { code, name, cookieId: m ? m[1] : '' };
   }
@@ -2861,6 +2974,7 @@ function bytesToUtf8(bytes) {
     abort: false,
     customers: [],
     brokers: [],
+    picked: [],        // 本次检测选用的分行 [{ display, line }]
     results: new Map(), // `${cid}_${code}` -> {valid,invalidMsg,name,...}
     errors: 0,
     t0: 0,
@@ -2873,6 +2987,7 @@ function bytesToUtf8(bytes) {
     RUN.abort = false;
     RUN.errors = 0;
     RUN.results = new Map();
+    RUN.picked = (cfg.picked || []).slice();
     RUN.t0 = Date.now();
 
     try {
@@ -2890,6 +3005,18 @@ function bytesToUtf8(bytes) {
       if (!customers.length) throw new Error(cfg.ids.length ? '指定的客源编码不在你的客源池中' : '你的客源池为空，无可扫描客源');
       RUN.customers = customers;
       ui.log('客源数：' + customers.length);
+
+      // 登录态只有工号没有姓名时，用手头的工号在首条客源的搜索里精确补查一次姓名
+      const selfInfo = sniffSelf();
+      if (selfInfo.code && !selfInfo.name && customers[0]) {
+        try {
+          const url = apiUrl(CONF.SEARCH_PATH, { customerId: customers[0].id, keyWord: selfInfo.code, pageNum: 1, pageSize: 50 });
+          const d = await getJson(url);
+          const list = (d && d.data && d.data.list) || [];
+          const hit = list.find((x) => String(x.userCode) === String(selfInfo.code));
+          if (hit && hit.name) SELF_NAME_HINT[String(selfInfo.code)] = hit.name;
+        } catch (e) { /* 补查失败不影响检测 */ }
+      }
 
       ui.log('解析工号清单…');
       const parsed = parseBrokerInput(cfg.brokersText, sniffSelf().code);
@@ -3269,11 +3396,32 @@ function bytesToUtf8(bytes) {
       .map(([code, v]) => ({ code, name: v.name, count: v.count }));
 
     const dataJson = JSON.stringify(target).replace(/</g, '\\u003c');
+    const branchMap = new Map();
+    (RUN.picked || []).forEach((b) => {
+      const key = String((b && b.display) || '').trim();
+      if (!key) return;
+      if (!branchMap.has(key)) branchMap.set(key, []);
+      const label = b.line === 'es' ? '二手' : (b.line === 'zl' ? '租赁' : '');
+      if (label && branchMap.get(key).indexOf(label) < 0) branchMap.get(key).push(label);
+    });
+    const branches = [...branchMap.keys()];
+    const branchText = branches.map((n) => n + (branchMap.get(n).length ? '（' + branchMap.get(n).join('、') + '）' : '')).join('、');
+    const day = now.getFullYear() + String(now.getMonth() + 1).padStart(2, '0') + String(now.getDate()).padStart(2, '0');
+    const boardTitle = branches.length === 1
+      ? branches[0] + '重客检测看板'
+      : branches.length > 1
+        ? branches[0] + '等' + branches.length + '个分行重客检测看板'
+        : '重客检测看板';
+    const safeBranch = branches.length === 1 ? branches[0].replace(/[\\/:*?"<>|]/g, '').trim() : '';
+    const boardFile = safeBranch ? safeBranch + '重客检测' + day + '.html' : '不可作为合作人经纪人看板.html';
+    const selfLabel = self.name || (self.code ? '工号 ' + self.code : '—');
+
     const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
       + '<meta name="viewport" content="width=device-width,initial-scale=1">'
-      + '<title>不可作为合作人经纪人看板</title><style>' + BOARD_CSS + '</style></head><body><div class="wrap">'
-      + '<div class="hero"><h1>不可作为合作人经纪人看板</h1><p>' + (self.name ? escHtml(self.name) + ' · ' : '') + '客源池合作发起检测</p></div>'
-      + '<div class="info"><span>登录经纪人：<b>' + escHtml(self.name || '—') + '</b></span>'
+      + '<title>' + escHtml(boardTitle) + '</title><style>' + BOARD_CSS + '</style></head><body><div class="wrap">'
+      + '<div class="hero"><h1>' + escHtml(boardTitle) + '</h1><p>' + (self.name ? escHtml(self.name) + ' · ' : '') + '客源池合作发起检测</p></div>'
+      + '<div class="info"><span>登录经纪人：<b>' + escHtml(selfLabel) + '</b></span>'
+      + (branchText ? '<span>检测分行：<b>' + escHtml(branchText) + '</b></span>' : '')
       + '<span>客源总数：<b>' + RUN.customers.length + '</b></span>'
       + '<span>检测工号：<b>' + RUN.brokers.length + '</b></span>'
       + '<span>数据采集时间：<b>' + ts + '</b></span></div>'
@@ -3306,7 +3454,7 @@ function bytesToUtf8(bytes) {
       + 'function r(){t();g()}document.getElementById("q").oninput=r;sel.onchange=r;document.getElementById("rst").onclick=function(){document.getElementById("q").value="";sel.value="";r()};r()})();<\/script>'
       + '</body></html>';
 
-    download(new Blob([html], { type: 'text/html;charset=utf-8' }), '不可作为合作人经纪人看板.html');
+    download(new Blob([html], { type: 'text/html;charset=utf-8' }), boardFile);
     toast('已导出 HTML 看板');
   }
 
@@ -3663,7 +3811,11 @@ function bytesToUtf8(bytes) {
           elBtnStop.disabled = true;
           return;
         }
-        await runScan({ brokersText: elBrokers.value, ids: parseIds(elIds.value) }, ui);
+        await runScan({
+          brokersText: elBrokers.value,
+          ids: parseIds(elIds.value),
+          picked: picked.map((b) => ({ display: b.display, line: b.line })),
+        }, ui);
       } finally {
         renderStat();
       }
