@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         房源批量分享给同事
 // @namespace    https://moma.ke.com/
-// @version      2.13.2
+// @version      2.14.0
 // @description  在房源详情页点开右侧「IM 分享」Tab 后，用内置同事名单按分行分组批量勾选并转发房源卡片，逐个核对投递结果。
 // @author       有你真好
 // @match        https://house.link.lianjia.com/housedel/view*
