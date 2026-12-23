@@ -11,8 +11,8 @@
 // @connect      *
 // @run-at       document-idle
 // @noframes
-// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源批量分享给客户.user.js
-// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源批量分享给客户.user.js
+// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源批量分享给同事.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源批量分享给同事.user.js
 // ==/UserScript==
 
 (function () {
