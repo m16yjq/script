@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         范围盘小区挂牌房源导出
 // @namespace    odin.ke.com
-// @version      1.3.1
-// @description  在奥丁看板「面访工具」(report_id=132410) 的「小区挂牌房源情况」表上，按链家范围盘小区名单核对并导出居中 Excel（本月商机降序+绿白色阶）。自动读取范围盘名单（可手动刷新/编辑），导出 .xlsx。
+// @version      1.4.0
+// @description  在奥丁看板「面访工具」(report_id=132410) 的「小区挂牌房源情况」表上，按链家范围盘小区名单核对并导出居中 Excel（本月商机降序取前 50 排名+绿白色阶）。自动读取范围盘名单（可手动刷新/编辑），导出 .xlsx。
 // @author       有你真好
 // @include      https://odin.ke.com/report/detail?report_id=132410&project_id=0
 // @match        https://house.link.lianjia.com/search/sale/default/gdiv_mt*
@@ -246,7 +246,8 @@
     '本月关注量', '本月pv', '本月uv'
   ];
 
-  // 用范围盘小区名核对并排序
+  // 用范围盘小区名核对并排序，只取本月商机前 N 名
+  var TOP_N = 50;
   function buildExportRows(rowsObj, estates) {
     var estSet = null;
     if (estates && estates.length) {
@@ -262,7 +263,7 @@
       var bv = b['本月商机'] == null ? -1 : Number(b['本月商机']);
       return bv - av;
     });
-    return filtered;
+    return filtered.slice(0, TOP_N);
   }
 
   
@@ -687,7 +688,7 @@
 
         status.className = 'hint ok';
         status.textContent = '已导出 ' + outRows.length + ' 行' +
-          (arr.length ? '（按列表 ' + arr.length + ' 个楼盘筛选）' : '（全量）');
+          (arr.length ? '（按列表 ' + arr.length + ' 个楼盘筛选，' : '（全量，') + '本月商机前 ' + TOP_N + ' 名）';
       } catch (e) {
         status.className = 'hint err';
         status.textContent = '导出失败：' + (e && e.message ? e.message : e);
