@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         客源｜补上「客户研究室·去研客」入口
+// @name         AI小客
 // @namespace    https://ke.link.lianjia.com/userscripts/customer-research-entry
 // @version      1.1.0
 // @description  客户详情页自动显示「客户研究室｜洞察客户本质需求 · 去研客」，点击直达 AI小客；已有原生入口时不重复添加
