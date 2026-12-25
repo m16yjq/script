@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         房源批量分享给客户
-// @version      9.6.1
+// @version      9.7.0
 // @description  房源列表页 / 地图找房页勾选多套后（地图页支持无链接卡片，多路探测）：在火石物料页内模拟点击「分享至手机」，取回官方生成的批量分享二维码（Link APP 扫码即分享多套房源，含实勘图）；另可勾选房源一键导出对比表（Excel，含户型图）；批量加关注/取消关注直连真实接口 4 并发，已关注跳过并记录状态到 localStorage
 // @author       有你真好
 // @match        https://house.link.lianjia.com/search/sale/*
@@ -1197,8 +1197,68 @@
   }
 
   // ---------- 悬浮工具栏（圆球 + 悬停/拖拽展开面板） ----------
+  function injectToolbarStyle() {
+    if (document.getElementById('lbs-toolbar-style')) return;
+    const st = document.createElement('style');
+    st.id = 'lbs-toolbar-style';
+    st.textContent = [
+      '#lbs-toolbar{position:fixed;right:24px;bottom:96px;z-index:99990;font-size:13px;color:#303133;font-family:inherit;user-select:none;-webkit-user-select:none}',
+      '#lbs-toolbar .lbs-ball{',
+      '  width:60px;height:60px;border-radius:50%;box-sizing:border-box;',
+      '  background:linear-gradient(145deg,#3b93ff,#1f6fd6);color:#fff;',
+      '  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;',
+      '  font-size:12px;font-weight:600;line-height:1.25;letter-spacing:.5px;position:relative;',
+      '  cursor:grab;box-shadow:0 6px 20px rgba(31,111,214,.36);',
+      '  border:2px solid rgba(255,255,255,.9);transition:transform .16s,box-shadow .16s',
+      '}',
+      '#lbs-toolbar .lbs-ball:hover{transform:scale(1.06);box-shadow:0 8px 24px rgba(31,111,214,.5)}',
+      '#lbs-toolbar .lbs-badge{',
+      '  position:absolute;top:-3px;right:-3px;min-width:19px;height:19px;padding:0 5px;',
+      '  border-radius:10px;background:#f56c6c;color:#fff;font-size:11px;font-weight:600;',
+      '  display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.2)',
+      '}',
+      '#lbs-toolbar .lbs-badge.lbs-zero{display:none}',
+      '#lbs-toolbar .lbs-panel{',
+      '  background:#fff;border:1px solid #ebeef5;border-radius:12px;',
+      '  box-shadow:0 10px 32px rgba(31,45,61,.16);padding:10px;',
+      '  width:226px;box-sizing:border-box;display:none;flex-direction:column;gap:2px;',
+      '  position:absolute;cursor:default;overflow:hidden',
+      '}',
+      '#lbs-toolbar .lbs-head{',
+      '  display:flex;align-items:center;justify-content:space-between;',
+      '  padding:3px 6px 9px;margin-bottom:4px;border-bottom:1px solid #f0f2f5',
+      '}',
+      '#lbs-toolbar .lbs-head-title{font-size:12px;font-weight:600;color:#303133;letter-spacing:.3px}',
+      '#lbs-toolbar .lbs-count{font-size:11px;color:#1f6fd6;background:#eef5ff;border-radius:10px;padding:2px 8px;font-weight:600}',
+      '#lbs-toolbar .lbs-act{',
+      '  display:flex;align-items:center;gap:8px;width:100%;height:36px;padding:0 10px;',
+      '  border:1px solid transparent;border-radius:8px;background:transparent;',
+      '  font-family:inherit;font-size:13px;font-weight:500;line-height:1;',
+      '  white-space:nowrap;cursor:pointer;text-align:left;transition:background .14s,border-color .14s,transform .08s',
+      '}',
+      '#lbs-toolbar .lbs-act:active{transform:scale(.985)}',
+      '#lbs-toolbar .lbs-ico{width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center}',
+      '#lbs-toolbar .lbs-ico svg{width:15px;height:15px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}',
+      '#lbs-toolbar .lbs-lbl{flex:0 0 auto}',
+      '#lbs-toolbar .lbs-sub{margin-left:auto;font-size:11px;font-weight:400;opacity:.72}',
+      '#lbs-toolbar .lbs-primary{background:linear-gradient(135deg,#3b93ff,#2474d9);color:#fff;box-shadow:0 2px 8px rgba(36,116,217,.22)}',
+      '#lbs-toolbar .lbs-primary:hover{background:linear-gradient(135deg,#4b9eff,#2e7de6)}',
+      '#lbs-toolbar .lbs-follow{background:linear-gradient(135deg,#00b876,#009963);color:#fff;box-shadow:0 2px 8px rgba(0,153,99,.22)}',
+      '#lbs-toolbar .lbs-follow:hover{background:linear-gradient(135deg,#06c681,#00a76c)}',
+      '#lbs-toolbar .lbs-soft{background:#f5f8fc;color:#334155;border-color:#e8eef6}',
+      '#lbs-toolbar .lbs-soft:hover{background:#eaf2fc;color:#1f6fd6;border-color:#d6e6fb}',
+      '#lbs-toolbar .lbs-ghost{color:#606266}',
+      '#lbs-toolbar .lbs-ghost:hover{background:#f5f7fa;color:#303133}',
+      '#lbs-toolbar .lbs-foot{border-top:1px solid #f0f2f5;margin-top:5px;padding-top:5px}',
+      '#lbs-toolbar .lbs-clear{justify-content:center;height:32px;font-size:12px;color:#f56c6c;font-weight:500}',
+      '#lbs-toolbar .lbs-clear:hover{background:#fef0f0}'
+    ].join('\n');
+    document.head.appendChild(st);
+  }
+
   function renderToolbar() {
     if (document.getElementById('lbs-toolbar')) return;
+    injectToolbarStyle();
 
     // 圆球状态和位置记忆（位置存在浏览器本地，刷新后仍在）
     const POS_KEY = 'lbs-toolbar-pos';
@@ -1210,51 +1270,50 @@
 
     const wrap = document.createElement('div');
     wrap.id = 'lbs-toolbar';
-    wrap.style.cssText = 'position:fixed;right:24px;bottom:96px;z-index:99990;font-size:13px;color:#303133;font-family:inherit;user-select:none;-webkit-user-select:none';
 
-    // 圆球：默认只显示一个「批量 分享」小圆球
+    // 圆球：默认只显示一个「批量 分享」小圆球，右上角带已选数量角标
     const ball = document.createElement('div');
     ball.id = 'lbs-ball';
-    ball.style.cssText = [
-      'width:64px', 'height:64px', 'border-radius:50%',
-      'background:linear-gradient(135deg,#409eff,#337ecc)', 'color:#fff',
-      'display:flex', 'flex-direction:column', 'align-items:center', 'justify-content:center',
-      'gap:1px', 'font-size:12px', 'font-weight:600', 'line-height:1.2', 'text-align:center',
-      'cursor:grab', 'box-shadow:0 4px 16px rgba(64,158,255,.45)',
-      'border:2px solid rgba(255,255,255,.85)', 'box-sizing:border-box',
-      'transition:transform .15s,box-shadow .15s'
-    ].join(';');
-    ball.innerHTML = '<span>批量</span><span>分享</span>';
+    ball.className = 'lbs-ball';
+    ball.innerHTML = '<span>批量</span><span>分享</span><span id="lbs-ball-badge" class="lbs-badge lbs-zero">0</span>';
 
-    // 展开面板：外观与原来的悬浮栏一致
+    const ICO = {
+      qr: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM19 14h2M14 19h2M19 19h2M14 21h2"/></svg>',
+      table: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/></svg>',
+      star: '<svg viewBox="0 0 24 24"><path d="M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.8 1-6.1L3.2 9.4l6.1-.9z"/></svg>',
+      undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>'
+    };
     const bar = document.createElement('div');
-    bar.style.cssText = [
-      'background:#fff', 'border:1px solid #e4e7ed', 'border-radius:10px',
-      'box-shadow:0 6px 24px rgba(0,0,0,.14)', 'padding:10px 14px',
-      'display:flex', 'flex-direction:column', 'gap:8px', 'align-items:stretch',
-      'font-size:13px', 'min-width:150px', 'color:#303133', 'font-family:inherit',
-      'position:absolute', 'display:none', 'cursor:default'
-    ].join(';');
-    const title = document.createElement('div');
-    title.id = 'lbs-count';
-    title.style.cssText = 'text-align:center;font-weight:600;color:#409eff';
-    title.textContent = '已选 0 套';
-    const mkBtn = (text, bg, onClick) => {
+    bar.className = 'lbs-panel';
+    const head = document.createElement('div');
+    head.className = 'lbs-head';
+    head.innerHTML = '<span class="lbs-head-title">房源工具</span><span id="lbs-count" class="lbs-count">已选 0 套</span>';
+    bar.appendChild(head);
+
+    const mkBtn = (icon, text, sub, cls, onClick) => {
       const b = document.createElement('button');
-      b.textContent = text;
-      b.style.cssText = 'border:0;border-radius:6px;padding:7px 10px;cursor:pointer;font-size:13px;color:#fff;background:' + bg + ';width:100%';
+      b.type = 'button';
+      b.className = 'lbs-act ' + cls;
+      b.innerHTML = '<span class="lbs-ico">' + icon + '</span>'
+        + '<span class="lbs-lbl">' + text + '</span>'
+        + (sub ? '<span class="lbs-sub">' + sub + '</span>' : '');
       b.addEventListener('click', onClick);
       return b;
     };
-    bar.appendChild(title);
-    bar.appendChild(mkBtn('生成批量分享码（Link扫码）', '#409eff', onFlintQr));
-    bar.appendChild(mkBtn('导出对比表（Excel）', '#67c23a', onExportExcel));
-    bar.appendChild(mkBtn('加关注（选中房源）', '#e6a23c', onFollowChecked));
-    bar.appendChild(mkBtn('取消刚才的关注', '#ff9f43', onUnfollowChecked));
-    bar.appendChild(mkBtn('清空已选', '#f56c6c', () => {
-      clearChecked();
-      toast('已清空勾选');
-    }));
+    bar.appendChild(mkBtn(ICO.qr, '生成批量分享码', 'Link 扫码', 'lbs-primary', onFlintQr));
+    bar.appendChild(mkBtn(ICO.table, '导出对比表', 'Excel', 'lbs-soft', onExportExcel));
+    bar.appendChild(mkBtn(ICO.star, '加关注', '选中房源', 'lbs-follow', onFollowChecked));
+    bar.appendChild(mkBtn(ICO.undo, '取消刚才的关注', '', 'lbs-ghost', onUnfollowChecked));
+    const foot = document.createElement('div');
+    foot.className = 'lbs-foot';
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'lbs-act lbs-clear';
+    clearBtn.textContent = '清空已选';
+    clearBtn.addEventListener('click', () => { clearChecked(); toast('已清空勾选'); });
+    foot.appendChild(clearBtn);
+    bar.appendChild(foot);
+
     wrap.appendChild(bar);
     wrap.appendChild(ball);
 
@@ -1267,8 +1326,8 @@
       const pw = bar.offsetWidth, ph = bar.offsetHeight;
       const vw = window.innerWidth, vh = window.innerHeight;
       let left = b.left + b.width / 2 - pw / 2;
-      let top = b.top - ph - 6;
-      if (top < 8) top = b.bottom + 6;
+      let top = b.top - ph - 10;
+      if (top < 8) top = b.bottom + 10;
       if (top + ph > vh - 8) top = Math.max(8, vh - ph - 8);
       left = Math.max(8, Math.min(left, vw - pw - 8));
       // 若面板与圆球重叠（比如圆球被拖到页面底部），放到圆球左边
@@ -1286,15 +1345,11 @@
       open = true;
       bar.style.display = 'flex';
       placePanel();
-      ball.style.transform = 'scale(1.06)';
-      ball.style.boxShadow = '0 4px 20px rgba(64,158,255,.7)';
     }
     function hidePanel() {
       if (!open) return;
       open = false;
       bar.style.display = 'none';
-      ball.style.transform = '';
-      ball.style.boxShadow = '0 4px 16px rgba(64,158,255,.45)';
     }
 
     // 鼠标悬停展开；触屏设备改为点击圆球展开/收起
@@ -1374,8 +1429,14 @@
   }
 
   function updateToolbarBadge() {
+    const n = STATE.checkedMap.size;
     const el = document.getElementById('lbs-count');
-    if (el) el.textContent = '已选 ' + STATE.checkedMap.size + ' 套';
+    if (el) el.textContent = '已选 ' + n + ' 套';
+    const badge = document.getElementById('lbs-ball-badge');
+    if (badge) {
+      badge.textContent = n > 99 ? '99+' : String(n);
+      badge.classList.toggle('lbs-zero', n === 0);
+    }
   }
 
   // 清空所有勾选（含翻页保留的），让下一批从零开始
