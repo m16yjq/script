@@ -1,15 +1,15 @@
 // ==UserScript==
 // @name         AI小客
 // @namespace    https://ke.link.lianjia.com/userscripts/customer-research-entry
-// @version      1.3.1
+// @version      1.3.2
 // @description  客户详情页自动显示【客户研究室｜洞察客户本质需求 · 去研客】，点击直达 AI小客；已有可见原生入口时不重复添加
 // @author       有你真好
 // @match        https://ke.link.lianjia.com/*
 // @grant        none
 // @noframes
 // @run-at       document-idle
-// @updateURL    https://raw.githubusercontent.com/m16yjq/script/main/AI小客.user.js
-// @downloadURL  https://raw.githubusercontent.com/m16yjq/script/main/AI小客.user.js
+// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/AI小客.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/AI小客.user.js
 // ==/UserScript==
 
 (function () {
