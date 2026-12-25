@@ -8,8 +8,8 @@
 // @grant        none
 // @noframes
 // @run-at       document-idle
-// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/AI小客.user.js
-// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/AI小客.user.js
+// @updateURL    https://raw.githubusercontent.com/m16yjq/script/main/AI小客.user.js
+// @downloadURL  https://raw.githubusercontent.com/m16yjq/script/main/AI小客.user.js
 // ==/UserScript==
 
 (function () {
