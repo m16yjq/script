@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         房源批量分享给客户
-// @version      8.0.1
-// @description  房源列表页 / 地图找房页勾选多套后（地图页支持无链接卡片，多路探测）：在火石物料页内模拟点击「分享至手机」，取回官方生成的批量分享二维码（Link APP 扫码即分享多套房源，含实勘图）；另可勾选房源一键导出对比表（Excel，含户型图）
+// @version      9.6.1
+// @description  房源列表页 / 地图找房页勾选多套后（地图页支持无链接卡片，多路探测）：在火石物料页内模拟点击「分享至手机」，取回官方生成的批量分享二维码（Link APP 扫码即分享多套房源，含实勘图）；另可勾选房源一键导出对比表（Excel，含户型图）；批量加关注/取消关注直连真实接口 4 并发，已关注跳过并记录状态到 localStorage
 // @author       有你真好
 // @match        https://house.link.lianjia.com/search/sale/*
 // @match        https://house.link.lianjia.com/search/sale
@@ -10,9 +10,7 @@
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setClipboard
-// @connect      image1.ljcdn.com
 // @connect      flint.lianjia.com
-// @connect      huoshi.ke.com
 // @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源批量分享给客户.user.js
 // @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源批量分享给客户.user.js
 // ==/UserScript==
@@ -22,8 +20,6 @@
 
   // ---------- 状态与常量 ----------
   const STATE = { busy: false, checkedMap: new Map() };
-  // 二维码模式：'app' = Link APP 扫一扫（lianjialink:// 内网详情）；'wx' = 微信小程序码
-  const QR_MODE = { current: 'app' };
   const SEL = {
     tableRow: 'table tr',
     rowLink: 'a[href*="housedelCode="]',
@@ -41,19 +37,10 @@
   //   · 卡片：同时含「房源编号链接」与「单价(元/平)」文本的最近公共容器
   //   · 排序标签栏：最新/按总价/按面积/按居室/按评分 这一排
   const MAP_SEL = {
-    // 地图找房页的容器（左侧面板），用于限定搜索范围，避免误伤地图上的其它 DOM
-    panel: '.map-search-list, .list-panel, [class*="mapSearch"] [class*="list"], [class*="map-list"], [class*="houseList"], [class*="panel"]',
-    // 排序标签栏（最新 / 按总价 / 按面积 / 按居室 / 按评分）
-    sortBar: '[class*="sort"], [class*="tab"], [class*="filter"]',
-    sortKeywords: ['最新', '按总价', '按面积', '按居室', '按评分'],
     // 单价文本特征：xxx元/平
     unitPriceRe: /(\d[\d.]*)\s*元\s*\/\s*平/,
     // 总价文本特征：xxx万
     totalPriceRe: /(\d[\d.]*)\s*万/,
-    // 户型文本特征：1-1-1-1 或 2室2厅
-    // 户型必须成组出现，用「非数字」边界防止把面积数字吸进最后一组：
-    // 例如相邻 span 拼成 "1-1-1-142.42㎡" 时，应解析成户型 1-1-1-1 + 面积 42.42
-    layoutDashRe: /(?<![\d.])(\d{1,2})-(\d{1,2})-(\d{1,2})-(\d{1,2})(?![\d.])/,
     // 兜底：相邻节点无分隔符时，户型尾数会与面积粘连（如 "1-1-1-142.42㎡"）。
     // 这时前 3 组是准确的，第 4 组只取 1 位（常见取值 1/2/3/4）。
     layoutDashLoose: /(?<![\d.])(\d{1,2})-(\d{1,2})-(\d{1,2})-(\d)(?=\d*\.\d|\D|$)/,
@@ -440,2318 +427,6 @@
   root.MiniXLSX = { build: build, b64ToBytes: b64ToBytes, zip: zip };
 })(typeof window !== 'undefined' ? window : globalThis);
 
-  // ---------- QR 生成器（qrcode-generator 官方库 MIT） ----------
-  //---------------------------------------------------------------------
-//
-// QR Code Generator for JavaScript
-//
-// Copyright (c) 2009 Kazuhiko Arase
-//
-// URL: http://www.d-project.com/
-//
-// Licensed under the MIT license:
-//  http://www.opensource.org/licenses/mit-license.php
-//
-// The word 'QR Code' is registered trademark of
-// DENSO WAVE INCORPORATED
-//  http://www.denso-wave.com/qrcode/faqpatent-e.html
-//
-//---------------------------------------------------------------------
-
-var qrcode = function() {
-
-  //---------------------------------------------------------------------
-  // qrcode
-  //---------------------------------------------------------------------
-
-  /**
-   * qrcode
-   * @param typeNumber 1 to 40
-   * @param errorCorrectionLevel 'L','M','Q','H'
-   */
-  var qrcode = function(typeNumber, errorCorrectionLevel) {
-
-    var PAD0 = 0xEC;
-    var PAD1 = 0x11;
-
-    var _typeNumber = typeNumber;
-    var _errorCorrectionLevel = QRErrorCorrectionLevel[errorCorrectionLevel];
-    var _modules = null;
-    var _moduleCount = 0;
-    var _dataCache = null;
-    var _dataList = [];
-
-    var _this = {};
-
-    var makeImpl = function(test, maskPattern) {
-
-      _moduleCount = _typeNumber * 4 + 17;
-      _modules = function(moduleCount) {
-        var modules = new Array(moduleCount);
-        for (var row = 0; row < moduleCount; row += 1) {
-          modules[row] = new Array(moduleCount);
-          for (var col = 0; col < moduleCount; col += 1) {
-            modules[row][col] = null;
-          }
-        }
-        return modules;
-      }(_moduleCount);
-
-      setupPositionProbePattern(0, 0);
-      setupPositionProbePattern(_moduleCount - 7, 0);
-      setupPositionProbePattern(0, _moduleCount - 7);
-      setupPositionAdjustPattern();
-      setupTimingPattern();
-      setupTypeInfo(test, maskPattern);
-
-      if (_typeNumber >= 7) {
-        setupTypeNumber(test);
-      }
-
-      if (_dataCache == null) {
-        _dataCache = createData(_typeNumber, _errorCorrectionLevel, _dataList);
-      }
-
-      mapData(_dataCache, maskPattern);
-    };
-
-    var setupPositionProbePattern = function(row, col) {
-
-      for (var r = -1; r <= 7; r += 1) {
-
-        if (row + r <= -1 || _moduleCount <= row + r) continue;
-
-        for (var c = -1; c <= 7; c += 1) {
-
-          if (col + c <= -1 || _moduleCount <= col + c) continue;
-
-          if ( (0 <= r && r <= 6 && (c == 0 || c == 6) )
-              || (0 <= c && c <= 6 && (r == 0 || r == 6) )
-              || (2 <= r && r <= 4 && 2 <= c && c <= 4) ) {
-            _modules[row + r][col + c] = true;
-          } else {
-            _modules[row + r][col + c] = false;
-          }
-        }
-      }
-    };
-
-    var getBestMaskPattern = function() {
-
-      var minLostPoint = 0;
-      var pattern = 0;
-
-      for (var i = 0; i < 8; i += 1) {
-
-        makeImpl(true, i);
-
-        var lostPoint = QRUtil.getLostPoint(_this);
-
-        if (i == 0 || minLostPoint > lostPoint) {
-          minLostPoint = lostPoint;
-          pattern = i;
-        }
-      }
-
-      return pattern;
-    };
-
-    var setupTimingPattern = function() {
-
-      for (var r = 8; r < _moduleCount - 8; r += 1) {
-        if (_modules[r][6] != null) {
-          continue;
-        }
-        _modules[r][6] = (r % 2 == 0);
-      }
-
-      for (var c = 8; c < _moduleCount - 8; c += 1) {
-        if (_modules[6][c] != null) {
-          continue;
-        }
-        _modules[6][c] = (c % 2 == 0);
-      }
-    };
-
-    var setupPositionAdjustPattern = function() {
-
-      var pos = QRUtil.getPatternPosition(_typeNumber);
-
-      for (var i = 0; i < pos.length; i += 1) {
-
-        for (var j = 0; j < pos.length; j += 1) {
-
-          var row = pos[i];
-          var col = pos[j];
-
-          if (_modules[row][col] != null) {
-            continue;
-          }
-
-          for (var r = -2; r <= 2; r += 1) {
-
-            for (var c = -2; c <= 2; c += 1) {
-
-              if (r == -2 || r == 2 || c == -2 || c == 2
-                  || (r == 0 && c == 0) ) {
-                _modules[row + r][col + c] = true;
-              } else {
-                _modules[row + r][col + c] = false;
-              }
-            }
-          }
-        }
-      }
-    };
-
-    var setupTypeNumber = function(test) {
-
-      var bits = QRUtil.getBCHTypeNumber(_typeNumber);
-
-      for (var i = 0; i < 18; i += 1) {
-        var mod = (!test && ( (bits >> i) & 1) == 1);
-        _modules[Math.floor(i / 3)][i % 3 + _moduleCount - 8 - 3] = mod;
-      }
-
-      for (var i = 0; i < 18; i += 1) {
-        var mod = (!test && ( (bits >> i) & 1) == 1);
-        _modules[i % 3 + _moduleCount - 8 - 3][Math.floor(i / 3)] = mod;
-      }
-    };
-
-    var setupTypeInfo = function(test, maskPattern) {
-
-      var data = (_errorCorrectionLevel << 3) | maskPattern;
-      var bits = QRUtil.getBCHTypeInfo(data);
-
-      // vertical
-      for (var i = 0; i < 15; i += 1) {
-
-        var mod = (!test && ( (bits >> i) & 1) == 1);
-
-        if (i < 6) {
-          _modules[i][8] = mod;
-        } else if (i < 8) {
-          _modules[i + 1][8] = mod;
-        } else {
-          _modules[_moduleCount - 15 + i][8] = mod;
-        }
-      }
-
-      // horizontal
-      for (var i = 0; i < 15; i += 1) {
-
-        var mod = (!test && ( (bits >> i) & 1) == 1);
-
-        if (i < 8) {
-          _modules[8][_moduleCount - i - 1] = mod;
-        } else if (i < 9) {
-          _modules[8][15 - i - 1 + 1] = mod;
-        } else {
-          _modules[8][15 - i - 1] = mod;
-        }
-      }
-
-      // fixed module
-      _modules[_moduleCount - 8][8] = (!test);
-    };
-
-    var mapData = function(data, maskPattern) {
-
-      var inc = -1;
-      var row = _moduleCount - 1;
-      var bitIndex = 7;
-      var byteIndex = 0;
-      var maskFunc = QRUtil.getMaskFunction(maskPattern);
-
-      for (var col = _moduleCount - 1; col > 0; col -= 2) {
-
-        if (col == 6) col -= 1;
-
-        while (true) {
-
-          for (var c = 0; c < 2; c += 1) {
-
-            if (_modules[row][col - c] == null) {
-
-              var dark = false;
-
-              if (byteIndex < data.length) {
-                dark = ( ( (data[byteIndex] >>> bitIndex) & 1) == 1);
-              }
-
-              var mask = maskFunc(row, col - c);
-
-              if (mask) {
-                dark = !dark;
-              }
-
-              _modules[row][col - c] = dark;
-              bitIndex -= 1;
-
-              if (bitIndex == -1) {
-                byteIndex += 1;
-                bitIndex = 7;
-              }
-            }
-          }
-
-          row += inc;
-
-          if (row < 0 || _moduleCount <= row) {
-            row -= inc;
-            inc = -inc;
-            break;
-          }
-        }
-      }
-    };
-
-    var createBytes = function(buffer, rsBlocks) {
-
-      var offset = 0;
-
-      var maxDcCount = 0;
-      var maxEcCount = 0;
-
-      var dcdata = new Array(rsBlocks.length);
-      var ecdata = new Array(rsBlocks.length);
-
-      for (var r = 0; r < rsBlocks.length; r += 1) {
-
-        var dcCount = rsBlocks[r].dataCount;
-        var ecCount = rsBlocks[r].totalCount - dcCount;
-
-        maxDcCount = Math.max(maxDcCount, dcCount);
-        maxEcCount = Math.max(maxEcCount, ecCount);
-
-        dcdata[r] = new Array(dcCount);
-
-        for (var i = 0; i < dcdata[r].length; i += 1) {
-          dcdata[r][i] = 0xff & buffer.getBuffer()[i + offset];
-        }
-        offset += dcCount;
-
-        var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
-        var rawPoly = qrPolynomial(dcdata[r], rsPoly.getLength() - 1);
-
-        var modPoly = rawPoly.mod(rsPoly);
-        ecdata[r] = new Array(rsPoly.getLength() - 1);
-        for (var i = 0; i < ecdata[r].length; i += 1) {
-          var modIndex = i + modPoly.getLength() - ecdata[r].length;
-          ecdata[r][i] = (modIndex >= 0)? modPoly.getAt(modIndex) : 0;
-        }
-      }
-
-      var totalCodeCount = 0;
-      for (var i = 0; i < rsBlocks.length; i += 1) {
-        totalCodeCount += rsBlocks[i].totalCount;
-      }
-
-      var data = new Array(totalCodeCount);
-      var index = 0;
-
-      for (var i = 0; i < maxDcCount; i += 1) {
-        for (var r = 0; r < rsBlocks.length; r += 1) {
-          if (i < dcdata[r].length) {
-            data[index] = dcdata[r][i];
-            index += 1;
-          }
-        }
-      }
-
-      for (var i = 0; i < maxEcCount; i += 1) {
-        for (var r = 0; r < rsBlocks.length; r += 1) {
-          if (i < ecdata[r].length) {
-            data[index] = ecdata[r][i];
-            index += 1;
-          }
-        }
-      }
-
-      return data;
-    };
-
-    var createData = function(typeNumber, errorCorrectionLevel, dataList) {
-
-      var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectionLevel);
-
-      var buffer = qrBitBuffer();
-
-      for (var i = 0; i < dataList.length; i += 1) {
-        var data = dataList[i];
-        buffer.put(data.getMode(), 4);
-        buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
-        data.write(buffer);
-      }
-
-      // calc num max data.
-      var totalDataCount = 0;
-      for (var i = 0; i < rsBlocks.length; i += 1) {
-        totalDataCount += rsBlocks[i].dataCount;
-      }
-
-      if (buffer.getLengthInBits() > totalDataCount * 8) {
-        throw 'code length overflow. ('
-          + buffer.getLengthInBits()
-          + '>'
-          + totalDataCount * 8
-          + ')';
-      }
-
-      // end code
-      if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
-        buffer.put(0, 4);
-      }
-
-      // padding
-      while (buffer.getLengthInBits() % 8 != 0) {
-        buffer.putBit(false);
-      }
-
-      // padding
-      while (true) {
-
-        if (buffer.getLengthInBits() >= totalDataCount * 8) {
-          break;
-        }
-        buffer.put(PAD0, 8);
-
-        if (buffer.getLengthInBits() >= totalDataCount * 8) {
-          break;
-        }
-        buffer.put(PAD1, 8);
-      }
-
-      return createBytes(buffer, rsBlocks);
-    };
-
-    _this.addData = function(data, mode) {
-
-      mode = mode || 'Byte';
-
-      var newData = null;
-
-      switch(mode) {
-      case 'Numeric' :
-        newData = qrNumber(data);
-        break;
-      case 'Alphanumeric' :
-        newData = qrAlphaNum(data);
-        break;
-      case 'Byte' :
-        newData = qr8BitByte(data);
-        break;
-      case 'Kanji' :
-        newData = qrKanji(data);
-        break;
-      default :
-        throw 'mode:' + mode;
-      }
-
-      _dataList.push(newData);
-      _dataCache = null;
-    };
-
-    _this.isDark = function(row, col) {
-      if (row < 0 || _moduleCount <= row || col < 0 || _moduleCount <= col) {
-        throw row + ',' + col;
-      }
-      return _modules[row][col];
-    };
-
-    _this.getModuleCount = function() {
-      return _moduleCount;
-    };
-
-    _this.make = function() {
-      if (_typeNumber < 1) {
-        var typeNumber = 1;
-
-        for (; typeNumber < 40; typeNumber++) {
-          var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, _errorCorrectionLevel);
-          var buffer = qrBitBuffer();
-
-          for (var i = 0; i < _dataList.length; i++) {
-            var data = _dataList[i];
-            buffer.put(data.getMode(), 4);
-            buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
-            data.write(buffer);
-          }
-
-          var totalDataCount = 0;
-          for (var i = 0; i < rsBlocks.length; i++) {
-            totalDataCount += rsBlocks[i].dataCount;
-          }
-
-          if (buffer.getLengthInBits() <= totalDataCount * 8) {
-            break;
-          }
-        }
-
-        _typeNumber = typeNumber;
-      }
-
-      makeImpl(false, getBestMaskPattern() );
-    };
-
-    _this.createTableTag = function(cellSize, margin) {
-
-      cellSize = cellSize || 2;
-      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
-
-      var qrHtml = '';
-
-      qrHtml += '<table style="';
-      qrHtml += ' border-width: 0px; border-style: none;';
-      qrHtml += ' border-collapse: collapse;';
-      qrHtml += ' padding: 0px; margin: ' + margin + 'px;';
-      qrHtml += '">';
-      qrHtml += '<tbody>';
-
-      for (var r = 0; r < _this.getModuleCount(); r += 1) {
-
-        qrHtml += '<tr>';
-
-        for (var c = 0; c < _this.getModuleCount(); c += 1) {
-          qrHtml += '<td style="';
-          qrHtml += ' border-width: 0px; border-style: none;';
-          qrHtml += ' border-collapse: collapse;';
-          qrHtml += ' padding: 0px; margin: 0px;';
-          qrHtml += ' width: ' + cellSize + 'px;';
-          qrHtml += ' height: ' + cellSize + 'px;';
-          qrHtml += ' background-color: ';
-          qrHtml += _this.isDark(r, c)? '#000000' : '#ffffff';
-          qrHtml += ';';
-          qrHtml += '"/>';
-        }
-
-        qrHtml += '</tr>';
-      }
-
-      qrHtml += '</tbody>';
-      qrHtml += '</table>';
-
-      return qrHtml;
-    };
-
-    _this.createSvgTag = function(cellSize, margin, alt, title) {
-
-      var opts = {};
-      if (typeof arguments[0] == 'object') {
-        // Called by options.
-        opts = arguments[0];
-        // overwrite cellSize and margin.
-        cellSize = opts.cellSize;
-        margin = opts.margin;
-        alt = opts.alt;
-        title = opts.title;
-      }
-
-      cellSize = cellSize || 2;
-      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
-
-      // Compose alt property surrogate
-      alt = (typeof alt === 'string') ? {text: alt} : alt || {};
-      alt.text = alt.text || null;
-      alt.id = (alt.text) ? alt.id || 'qrcode-description' : null;
-
-      // Compose title property surrogate
-      title = (typeof title === 'string') ? {text: title} : title || {};
-      title.text = title.text || null;
-      title.id = (title.text) ? title.id || 'qrcode-title' : null;
-
-      var size = _this.getModuleCount() * cellSize + margin * 2;
-      var c, mc, r, mr, qrSvg='', rect;
-
-      rect = 'l' + cellSize + ',0 0,' + cellSize +
-        ' -' + cellSize + ',0 0,-' + cellSize + 'z ';
-
-      qrSvg += '<svg version="1.1" xmlns="http://www.w3.org/2000/svg"';
-      qrSvg += !opts.scalable ? ' width="' + size + 'px" height="' + size + 'px"' : '';
-      qrSvg += ' viewBox="0 0 ' + size + ' ' + size + '" ';
-      qrSvg += ' preserveAspectRatio="xMinYMin meet"';
-      qrSvg += (title.text || alt.text) ? ' role="img" aria-labelledby="' +
-          escapeXml([title.id, alt.id].join(' ').trim() ) + '"' : '';
-      qrSvg += '>';
-      qrSvg += (title.text) ? '<title id="' + escapeXml(title.id) + '">' +
-          escapeXml(title.text) + '</title>' : '';
-      qrSvg += (alt.text) ? '<description id="' + escapeXml(alt.id) + '">' +
-          escapeXml(alt.text) + '</description>' : '';
-      qrSvg += '<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>';
-      qrSvg += '<path d="';
-
-      for (r = 0; r < _this.getModuleCount(); r += 1) {
-        mr = r * cellSize + margin;
-        for (c = 0; c < _this.getModuleCount(); c += 1) {
-          if (_this.isDark(r, c) ) {
-            mc = c*cellSize+margin;
-            qrSvg += 'M' + mc + ',' + mr + rect;
-          }
-        }
-      }
-
-      qrSvg += '" stroke="transparent" fill="black"/>';
-      qrSvg += '</svg>';
-
-      return qrSvg;
-    };
-
-    _this.createDataURL = function(cellSize, margin) {
-
-      cellSize = cellSize || 2;
-      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
-
-      var size = _this.getModuleCount() * cellSize + margin * 2;
-      var min = margin;
-      var max = size - margin;
-
-      return createDataURL(size, size, function(x, y) {
-        if (min <= x && x < max && min <= y && y < max) {
-          var c = Math.floor( (x - min) / cellSize);
-          var r = Math.floor( (y - min) / cellSize);
-          return _this.isDark(r, c)? 0 : 1;
-        } else {
-          return 1;
-        }
-      } );
-    };
-
-    _this.createImgTag = function(cellSize, margin, alt) {
-
-      cellSize = cellSize || 2;
-      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
-
-      var size = _this.getModuleCount() * cellSize + margin * 2;
-
-      var img = '';
-      img += '<img';
-      img += '\u0020src="';
-      img += _this.createDataURL(cellSize, margin);
-      img += '"';
-      img += '\u0020width="';
-      img += size;
-      img += '"';
-      img += '\u0020height="';
-      img += size;
-      img += '"';
-      if (alt) {
-        img += '\u0020alt="';
-        img += escapeXml(alt);
-        img += '"';
-      }
-      img += '/>';
-
-      return img;
-    };
-
-    var escapeXml = function(s) {
-      var escaped = '';
-      for (var i = 0; i < s.length; i += 1) {
-        var c = s.charAt(i);
-        switch(c) {
-        case '<': escaped += '&lt;'; break;
-        case '>': escaped += '&gt;'; break;
-        case '&': escaped += '&amp;'; break;
-        case '"': escaped += '&quot;'; break;
-        default : escaped += c; break;
-        }
-      }
-      return escaped;
-    };
-
-    var _createHalfASCII = function(margin) {
-      var cellSize = 1;
-      margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
-
-      var size = _this.getModuleCount() * cellSize + margin * 2;
-      var min = margin;
-      var max = size - margin;
-
-      var y, x, r1, r2, p;
-
-      var blocks = {
-        '██': '█',
-        '█ ': '▀',
-        ' █': '▄',
-        '  ': ' '
-      };
-
-      var blocksLastLineNoMargin = {
-        '██': '▀',
-        '█ ': '▀',
-        ' █': ' ',
-        '  ': ' '
-      };
-
-      var ascii = '';
-      for (y = 0; y < size; y += 2) {
-        r1 = Math.floor((y - min) / cellSize);
-        r2 = Math.floor((y + 1 - min) / cellSize);
-        for (x = 0; x < size; x += 1) {
-          p = '█';
-
-          if (min <= x && x < max && min <= y && y < max && _this.isDark(r1, Math.floor((x - min) / cellSize))) {
-            p = ' ';
-          }
-
-          if (min <= x && x < max && min <= y+1 && y+1 < max && _this.isDark(r2, Math.floor((x - min) / cellSize))) {
-            p += ' ';
-          }
-          else {
-            p += '█';
-          }
-
-          // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
-          ascii += (margin < 1 && y+1 >= max) ? blocksLastLineNoMargin[p] : blocks[p];
-        }
-
-        ascii += '\n';
-      }
-
-      if (size % 2 && margin > 0) {
-        return ascii.substring(0, ascii.length - size - 1) + Array(size+1).join('▀');
-      }
-
-      return ascii.substring(0, ascii.length-1);
-    };
-
-    _this.createASCII = function(cellSize, margin) {
-      cellSize = cellSize || 1;
-
-      if (cellSize < 2) {
-        return _createHalfASCII(margin);
-      }
-
-      cellSize -= 1;
-      margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
-
-      var size = _this.getModuleCount() * cellSize + margin * 2;
-      var min = margin;
-      var max = size - margin;
-
-      var y, x, r, p;
-
-      var white = Array(cellSize+1).join('██');
-      var black = Array(cellSize+1).join('  ');
-
-      var ascii = '';
-      var line = '';
-      for (y = 0; y < size; y += 1) {
-        r = Math.floor( (y - min) / cellSize);
-        line = '';
-        for (x = 0; x < size; x += 1) {
-          p = 1;
-
-          if (min <= x && x < max && min <= y && y < max && _this.isDark(r, Math.floor((x - min) / cellSize))) {
-            p = 0;
-          }
-
-          // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
-          line += p ? white : black;
-        }
-
-        for (r = 0; r < cellSize; r += 1) {
-          ascii += line + '\n';
-        }
-      }
-
-      return ascii.substring(0, ascii.length-1);
-    };
-
-    _this.renderTo2dContext = function(context, cellSize) {
-      cellSize = cellSize || 2;
-      var length = _this.getModuleCount();
-      for (var row = 0; row < length; row++) {
-        for (var col = 0; col < length; col++) {
-          context.fillStyle = _this.isDark(row, col) ? 'black' : 'white';
-          context.fillRect(row * cellSize, col * cellSize, cellSize, cellSize);
-        }
-      }
-    }
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // qrcode.stringToBytes
-  //---------------------------------------------------------------------
-
-  qrcode.stringToBytesFuncs = {
-    'default' : function(s) {
-      var bytes = [];
-      for (var i = 0; i < s.length; i += 1) {
-        var c = s.charCodeAt(i);
-        bytes.push(c & 0xff);
-      }
-      return bytes;
-    }
-  };
-
-  qrcode.stringToBytes = qrcode.stringToBytesFuncs['default'];
-
-  //---------------------------------------------------------------------
-  // qrcode.createStringToBytes
-  //---------------------------------------------------------------------
-
-  /**
-   * @param unicodeData base64 string of byte array.
-   * [16bit Unicode],[16bit Bytes], ...
-   * @param numChars
-   */
-  qrcode.createStringToBytes = function(unicodeData, numChars) {
-
-    // create conversion map.
-
-    var unicodeMap = function() {
-
-      var bin = base64DecodeInputStream(unicodeData);
-      var read = function() {
-        var b = bin.read();
-        if (b == -1) throw 'eof';
-        return b;
-      };
-
-      var count = 0;
-      var unicodeMap = {};
-      while (true) {
-        var b0 = bin.read();
-        if (b0 == -1) break;
-        var b1 = read();
-        var b2 = read();
-        var b3 = read();
-        var k = String.fromCharCode( (b0 << 8) | b1);
-        var v = (b2 << 8) | b3;
-        unicodeMap[k] = v;
-        count += 1;
-      }
-      if (count != numChars) {
-        throw count + ' != ' + numChars;
-      }
-
-      return unicodeMap;
-    }();
-
-    var unknownChar = '?'.charCodeAt(0);
-
-    return function(s) {
-      var bytes = [];
-      for (var i = 0; i < s.length; i += 1) {
-        var c = s.charCodeAt(i);
-        if (c < 128) {
-          bytes.push(c);
-        } else {
-          var b = unicodeMap[s.charAt(i)];
-          if (typeof b == 'number') {
-            if ( (b & 0xff) == b) {
-              // 1byte
-              bytes.push(b);
-            } else {
-              // 2bytes
-              bytes.push(b >>> 8);
-              bytes.push(b & 0xff);
-            }
-          } else {
-            bytes.push(unknownChar);
-          }
-        }
-      }
-      return bytes;
-    };
-  };
-
-  //---------------------------------------------------------------------
-  // QRMode
-  //---------------------------------------------------------------------
-
-  var QRMode = {
-    MODE_NUMBER :    1 << 0,
-    MODE_ALPHA_NUM : 1 << 1,
-    MODE_8BIT_BYTE : 1 << 2,
-    MODE_KANJI :     1 << 3
-  };
-
-  //---------------------------------------------------------------------
-  // QRErrorCorrectionLevel
-  //---------------------------------------------------------------------
-
-  var QRErrorCorrectionLevel = {
-    L : 1,
-    M : 0,
-    Q : 3,
-    H : 2
-  };
-
-  //---------------------------------------------------------------------
-  // QRMaskPattern
-  //---------------------------------------------------------------------
-
-  var QRMaskPattern = {
-    PATTERN000 : 0,
-    PATTERN001 : 1,
-    PATTERN010 : 2,
-    PATTERN011 : 3,
-    PATTERN100 : 4,
-    PATTERN101 : 5,
-    PATTERN110 : 6,
-    PATTERN111 : 7
-  };
-
-  //---------------------------------------------------------------------
-  // QRUtil
-  //---------------------------------------------------------------------
-
-  var QRUtil = function() {
-
-    var PATTERN_POSITION_TABLE = [
-      [],
-      [6, 18],
-      [6, 22],
-      [6, 26],
-      [6, 30],
-      [6, 34],
-      [6, 22, 38],
-      [6, 24, 42],
-      [6, 26, 46],
-      [6, 28, 50],
-      [6, 30, 54],
-      [6, 32, 58],
-      [6, 34, 62],
-      [6, 26, 46, 66],
-      [6, 26, 48, 70],
-      [6, 26, 50, 74],
-      [6, 30, 54, 78],
-      [6, 30, 56, 82],
-      [6, 30, 58, 86],
-      [6, 34, 62, 90],
-      [6, 28, 50, 72, 94],
-      [6, 26, 50, 74, 98],
-      [6, 30, 54, 78, 102],
-      [6, 28, 54, 80, 106],
-      [6, 32, 58, 84, 110],
-      [6, 30, 58, 86, 114],
-      [6, 34, 62, 90, 118],
-      [6, 26, 50, 74, 98, 122],
-      [6, 30, 54, 78, 102, 126],
-      [6, 26, 52, 78, 104, 130],
-      [6, 30, 56, 82, 108, 134],
-      [6, 34, 60, 86, 112, 138],
-      [6, 30, 58, 86, 114, 142],
-      [6, 34, 62, 90, 118, 146],
-      [6, 30, 54, 78, 102, 126, 150],
-      [6, 24, 50, 76, 102, 128, 154],
-      [6, 28, 54, 80, 106, 132, 158],
-      [6, 32, 58, 84, 110, 136, 162],
-      [6, 26, 54, 82, 110, 138, 166],
-      [6, 30, 58, 86, 114, 142, 170]
-    ];
-    var G15 = (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0);
-    var G18 = (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0);
-    var G15_MASK = (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1);
-
-    var _this = {};
-
-    var getBCHDigit = function(data) {
-      var digit = 0;
-      while (data != 0) {
-        digit += 1;
-        data >>>= 1;
-      }
-      return digit;
-    };
-
-    _this.getBCHTypeInfo = function(data) {
-      var d = data << 10;
-      while (getBCHDigit(d) - getBCHDigit(G15) >= 0) {
-        d ^= (G15 << (getBCHDigit(d) - getBCHDigit(G15) ) );
-      }
-      return ( (data << 10) | d) ^ G15_MASK;
-    };
-
-    _this.getBCHTypeNumber = function(data) {
-      var d = data << 12;
-      while (getBCHDigit(d) - getBCHDigit(G18) >= 0) {
-        d ^= (G18 << (getBCHDigit(d) - getBCHDigit(G18) ) );
-      }
-      return (data << 12) | d;
-    };
-
-    _this.getPatternPosition = function(typeNumber) {
-      return PATTERN_POSITION_TABLE[typeNumber - 1];
-    };
-
-    _this.getMaskFunction = function(maskPattern) {
-
-      switch (maskPattern) {
-
-      case QRMaskPattern.PATTERN000 :
-        return function(i, j) { return (i + j) % 2 == 0; };
-      case QRMaskPattern.PATTERN001 :
-        return function(i, j) { return i % 2 == 0; };
-      case QRMaskPattern.PATTERN010 :
-        return function(i, j) { return j % 3 == 0; };
-      case QRMaskPattern.PATTERN011 :
-        return function(i, j) { return (i + j) % 3 == 0; };
-      case QRMaskPattern.PATTERN100 :
-        return function(i, j) { return (Math.floor(i / 2) + Math.floor(j / 3) ) % 2 == 0; };
-      case QRMaskPattern.PATTERN101 :
-        return function(i, j) { return (i * j) % 2 + (i * j) % 3 == 0; };
-      case QRMaskPattern.PATTERN110 :
-        return function(i, j) { return ( (i * j) % 2 + (i * j) % 3) % 2 == 0; };
-      case QRMaskPattern.PATTERN111 :
-        return function(i, j) { return ( (i * j) % 3 + (i + j) % 2) % 2 == 0; };
-
-      default :
-        throw 'bad maskPattern:' + maskPattern;
-      }
-    };
-
-    _this.getErrorCorrectPolynomial = function(errorCorrectLength) {
-      var a = qrPolynomial([1], 0);
-      for (var i = 0; i < errorCorrectLength; i += 1) {
-        a = a.multiply(qrPolynomial([1, QRMath.gexp(i)], 0) );
-      }
-      return a;
-    };
-
-    _this.getLengthInBits = function(mode, type) {
-
-      if (1 <= type && type < 10) {
-
-        // 1 - 9
-
-        switch(mode) {
-        case QRMode.MODE_NUMBER    : return 10;
-        case QRMode.MODE_ALPHA_NUM : return 9;
-        case QRMode.MODE_8BIT_BYTE : return 8;
-        case QRMode.MODE_KANJI     : return 8;
-        default :
-          throw 'mode:' + mode;
-        }
-
-      } else if (type < 27) {
-
-        // 10 - 26
-
-        switch(mode) {
-        case QRMode.MODE_NUMBER    : return 12;
-        case QRMode.MODE_ALPHA_NUM : return 11;
-        case QRMode.MODE_8BIT_BYTE : return 16;
-        case QRMode.MODE_KANJI     : return 10;
-        default :
-          throw 'mode:' + mode;
-        }
-
-      } else if (type < 41) {
-
-        // 27 - 40
-
-        switch(mode) {
-        case QRMode.MODE_NUMBER    : return 14;
-        case QRMode.MODE_ALPHA_NUM : return 13;
-        case QRMode.MODE_8BIT_BYTE : return 16;
-        case QRMode.MODE_KANJI     : return 12;
-        default :
-          throw 'mode:' + mode;
-        }
-
-      } else {
-        throw 'type:' + type;
-      }
-    };
-
-    _this.getLostPoint = function(qrcode) {
-
-      var moduleCount = qrcode.getModuleCount();
-
-      var lostPoint = 0;
-
-      // LEVEL1
-
-      for (var row = 0; row < moduleCount; row += 1) {
-        for (var col = 0; col < moduleCount; col += 1) {
-
-          var sameCount = 0;
-          var dark = qrcode.isDark(row, col);
-
-          for (var r = -1; r <= 1; r += 1) {
-
-            if (row + r < 0 || moduleCount <= row + r) {
-              continue;
-            }
-
-            for (var c = -1; c <= 1; c += 1) {
-
-              if (col + c < 0 || moduleCount <= col + c) {
-                continue;
-              }
-
-              if (r == 0 && c == 0) {
-                continue;
-              }
-
-              if (dark == qrcode.isDark(row + r, col + c) ) {
-                sameCount += 1;
-              }
-            }
-          }
-
-          if (sameCount > 5) {
-            lostPoint += (3 + sameCount - 5);
-          }
-        }
-      };
-
-      // LEVEL2
-
-      for (var row = 0; row < moduleCount - 1; row += 1) {
-        for (var col = 0; col < moduleCount - 1; col += 1) {
-          var count = 0;
-          if (qrcode.isDark(row, col) ) count += 1;
-          if (qrcode.isDark(row + 1, col) ) count += 1;
-          if (qrcode.isDark(row, col + 1) ) count += 1;
-          if (qrcode.isDark(row + 1, col + 1) ) count += 1;
-          if (count == 0 || count == 4) {
-            lostPoint += 3;
-          }
-        }
-      }
-
-      // LEVEL3
-
-      for (var row = 0; row < moduleCount; row += 1) {
-        for (var col = 0; col < moduleCount - 6; col += 1) {
-          if (qrcode.isDark(row, col)
-              && !qrcode.isDark(row, col + 1)
-              &&  qrcode.isDark(row, col + 2)
-              &&  qrcode.isDark(row, col + 3)
-              &&  qrcode.isDark(row, col + 4)
-              && !qrcode.isDark(row, col + 5)
-              &&  qrcode.isDark(row, col + 6) ) {
-            lostPoint += 40;
-          }
-        }
-      }
-
-      for (var col = 0; col < moduleCount; col += 1) {
-        for (var row = 0; row < moduleCount - 6; row += 1) {
-          if (qrcode.isDark(row, col)
-              && !qrcode.isDark(row + 1, col)
-              &&  qrcode.isDark(row + 2, col)
-              &&  qrcode.isDark(row + 3, col)
-              &&  qrcode.isDark(row + 4, col)
-              && !qrcode.isDark(row + 5, col)
-              &&  qrcode.isDark(row + 6, col) ) {
-            lostPoint += 40;
-          }
-        }
-      }
-
-      // LEVEL4
-
-      var darkCount = 0;
-
-      for (var col = 0; col < moduleCount; col += 1) {
-        for (var row = 0; row < moduleCount; row += 1) {
-          if (qrcode.isDark(row, col) ) {
-            darkCount += 1;
-          }
-        }
-      }
-
-      var ratio = Math.abs(100 * darkCount / moduleCount / moduleCount - 50) / 5;
-      lostPoint += ratio * 10;
-
-      return lostPoint;
-    };
-
-    return _this;
-  }();
-
-  //---------------------------------------------------------------------
-  // QRMath
-  //---------------------------------------------------------------------
-
-  var QRMath = function() {
-
-    var EXP_TABLE = new Array(256);
-    var LOG_TABLE = new Array(256);
-
-    // initialize tables
-    for (var i = 0; i < 8; i += 1) {
-      EXP_TABLE[i] = 1 << i;
-    }
-    for (var i = 8; i < 256; i += 1) {
-      EXP_TABLE[i] = EXP_TABLE[i - 4]
-        ^ EXP_TABLE[i - 5]
-        ^ EXP_TABLE[i - 6]
-        ^ EXP_TABLE[i - 8];
-    }
-    for (var i = 0; i < 255; i += 1) {
-      LOG_TABLE[EXP_TABLE[i] ] = i;
-    }
-
-    var _this = {};
-
-    _this.glog = function(n) {
-
-      if (n < 1) {
-        throw 'glog(' + n + ')';
-      }
-
-      return LOG_TABLE[n];
-    };
-
-    _this.gexp = function(n) {
-
-      while (n < 0) {
-        n += 255;
-      }
-
-      while (n >= 256) {
-        n -= 255;
-      }
-
-      return EXP_TABLE[n];
-    };
-
-    return _this;
-  }();
-
-  //---------------------------------------------------------------------
-  // qrPolynomial
-  //---------------------------------------------------------------------
-
-  function qrPolynomial(num, shift) {
-
-    if (typeof num.length == 'undefined') {
-      throw num.length + '/' + shift;
-    }
-
-    var _num = function() {
-      var offset = 0;
-      while (offset < num.length && num[offset] == 0) {
-        offset += 1;
-      }
-      var _num = new Array(num.length - offset + shift);
-      for (var i = 0; i < num.length - offset; i += 1) {
-        _num[i] = num[i + offset];
-      }
-      return _num;
-    }();
-
-    var _this = {};
-
-    _this.getAt = function(index) {
-      return _num[index];
-    };
-
-    _this.getLength = function() {
-      return _num.length;
-    };
-
-    _this.multiply = function(e) {
-
-      var num = new Array(_this.getLength() + e.getLength() - 1);
-
-      for (var i = 0; i < _this.getLength(); i += 1) {
-        for (var j = 0; j < e.getLength(); j += 1) {
-          num[i + j] ^= QRMath.gexp(QRMath.glog(_this.getAt(i) ) + QRMath.glog(e.getAt(j) ) );
-        }
-      }
-
-      return qrPolynomial(num, 0);
-    };
-
-    _this.mod = function(e) {
-
-      if (_this.getLength() - e.getLength() < 0) {
-        return _this;
-      }
-
-      var ratio = QRMath.glog(_this.getAt(0) ) - QRMath.glog(e.getAt(0) );
-
-      var num = new Array(_this.getLength() );
-      for (var i = 0; i < _this.getLength(); i += 1) {
-        num[i] = _this.getAt(i);
-      }
-
-      for (var i = 0; i < e.getLength(); i += 1) {
-        num[i] ^= QRMath.gexp(QRMath.glog(e.getAt(i) ) + ratio);
-      }
-
-      // recursive call
-      return qrPolynomial(num, 0).mod(e);
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // QRRSBlock
-  //---------------------------------------------------------------------
-
-  var QRRSBlock = function() {
-
-    var RS_BLOCK_TABLE = [
-
-      // L
-      // M
-      // Q
-      // H
-
-      // 1
-      [1, 26, 19],
-      [1, 26, 16],
-      [1, 26, 13],
-      [1, 26, 9],
-
-      // 2
-      [1, 44, 34],
-      [1, 44, 28],
-      [1, 44, 22],
-      [1, 44, 16],
-
-      // 3
-      [1, 70, 55],
-      [1, 70, 44],
-      [2, 35, 17],
-      [2, 35, 13],
-
-      // 4
-      [1, 100, 80],
-      [2, 50, 32],
-      [2, 50, 24],
-      [4, 25, 9],
-
-      // 5
-      [1, 134, 108],
-      [2, 67, 43],
-      [2, 33, 15, 2, 34, 16],
-      [2, 33, 11, 2, 34, 12],
-
-      // 6
-      [2, 86, 68],
-      [4, 43, 27],
-      [4, 43, 19],
-      [4, 43, 15],
-
-      // 7
-      [2, 98, 78],
-      [4, 49, 31],
-      [2, 32, 14, 4, 33, 15],
-      [4, 39, 13, 1, 40, 14],
-
-      // 8
-      [2, 121, 97],
-      [2, 60, 38, 2, 61, 39],
-      [4, 40, 18, 2, 41, 19],
-      [4, 40, 14, 2, 41, 15],
-
-      // 9
-      [2, 146, 116],
-      [3, 58, 36, 2, 59, 37],
-      [4, 36, 16, 4, 37, 17],
-      [4, 36, 12, 4, 37, 13],
-
-      // 10
-      [2, 86, 68, 2, 87, 69],
-      [4, 69, 43, 1, 70, 44],
-      [6, 43, 19, 2, 44, 20],
-      [6, 43, 15, 2, 44, 16],
-
-      // 11
-      [4, 101, 81],
-      [1, 80, 50, 4, 81, 51],
-      [4, 50, 22, 4, 51, 23],
-      [3, 36, 12, 8, 37, 13],
-
-      // 12
-      [2, 116, 92, 2, 117, 93],
-      [6, 58, 36, 2, 59, 37],
-      [4, 46, 20, 6, 47, 21],
-      [7, 42, 14, 4, 43, 15],
-
-      // 13
-      [4, 133, 107],
-      [8, 59, 37, 1, 60, 38],
-      [8, 44, 20, 4, 45, 21],
-      [12, 33, 11, 4, 34, 12],
-
-      // 14
-      [3, 145, 115, 1, 146, 116],
-      [4, 64, 40, 5, 65, 41],
-      [11, 36, 16, 5, 37, 17],
-      [11, 36, 12, 5, 37, 13],
-
-      // 15
-      [5, 109, 87, 1, 110, 88],
-      [5, 65, 41, 5, 66, 42],
-      [5, 54, 24, 7, 55, 25],
-      [11, 36, 12, 7, 37, 13],
-
-      // 16
-      [5, 122, 98, 1, 123, 99],
-      [7, 73, 45, 3, 74, 46],
-      [15, 43, 19, 2, 44, 20],
-      [3, 45, 15, 13, 46, 16],
-
-      // 17
-      [1, 135, 107, 5, 136, 108],
-      [10, 74, 46, 1, 75, 47],
-      [1, 50, 22, 15, 51, 23],
-      [2, 42, 14, 17, 43, 15],
-
-      // 18
-      [5, 150, 120, 1, 151, 121],
-      [9, 69, 43, 4, 70, 44],
-      [17, 50, 22, 1, 51, 23],
-      [2, 42, 14, 19, 43, 15],
-
-      // 19
-      [3, 141, 113, 4, 142, 114],
-      [3, 70, 44, 11, 71, 45],
-      [17, 47, 21, 4, 48, 22],
-      [9, 39, 13, 16, 40, 14],
-
-      // 20
-      [3, 135, 107, 5, 136, 108],
-      [3, 67, 41, 13, 68, 42],
-      [15, 54, 24, 5, 55, 25],
-      [15, 43, 15, 10, 44, 16],
-
-      // 21
-      [4, 144, 116, 4, 145, 117],
-      [17, 68, 42],
-      [17, 50, 22, 6, 51, 23],
-      [19, 46, 16, 6, 47, 17],
-
-      // 22
-      [2, 139, 111, 7, 140, 112],
-      [17, 74, 46],
-      [7, 54, 24, 16, 55, 25],
-      [34, 37, 13],
-
-      // 23
-      [4, 151, 121, 5, 152, 122],
-      [4, 75, 47, 14, 76, 48],
-      [11, 54, 24, 14, 55, 25],
-      [16, 45, 15, 14, 46, 16],
-
-      // 24
-      [6, 147, 117, 4, 148, 118],
-      [6, 73, 45, 14, 74, 46],
-      [11, 54, 24, 16, 55, 25],
-      [30, 46, 16, 2, 47, 17],
-
-      // 25
-      [8, 132, 106, 4, 133, 107],
-      [8, 75, 47, 13, 76, 48],
-      [7, 54, 24, 22, 55, 25],
-      [22, 45, 15, 13, 46, 16],
-
-      // 26
-      [10, 142, 114, 2, 143, 115],
-      [19, 74, 46, 4, 75, 47],
-      [28, 50, 22, 6, 51, 23],
-      [33, 46, 16, 4, 47, 17],
-
-      // 27
-      [8, 152, 122, 4, 153, 123],
-      [22, 73, 45, 3, 74, 46],
-      [8, 53, 23, 26, 54, 24],
-      [12, 45, 15, 28, 46, 16],
-
-      // 28
-      [3, 147, 117, 10, 148, 118],
-      [3, 73, 45, 23, 74, 46],
-      [4, 54, 24, 31, 55, 25],
-      [11, 45, 15, 31, 46, 16],
-
-      // 29
-      [7, 146, 116, 7, 147, 117],
-      [21, 73, 45, 7, 74, 46],
-      [1, 53, 23, 37, 54, 24],
-      [19, 45, 15, 26, 46, 16],
-
-      // 30
-      [5, 145, 115, 10, 146, 116],
-      [19, 75, 47, 10, 76, 48],
-      [15, 54, 24, 25, 55, 25],
-      [23, 45, 15, 25, 46, 16],
-
-      // 31
-      [13, 145, 115, 3, 146, 116],
-      [2, 74, 46, 29, 75, 47],
-      [42, 54, 24, 1, 55, 25],
-      [23, 45, 15, 28, 46, 16],
-
-      // 32
-      [17, 145, 115],
-      [10, 74, 46, 23, 75, 47],
-      [10, 54, 24, 35, 55, 25],
-      [19, 45, 15, 35, 46, 16],
-
-      // 33
-      [17, 145, 115, 1, 146, 116],
-      [14, 74, 46, 21, 75, 47],
-      [29, 54, 24, 19, 55, 25],
-      [11, 45, 15, 46, 46, 16],
-
-      // 34
-      [13, 145, 115, 6, 146, 116],
-      [14, 74, 46, 23, 75, 47],
-      [44, 54, 24, 7, 55, 25],
-      [59, 46, 16, 1, 47, 17],
-
-      // 35
-      [12, 151, 121, 7, 152, 122],
-      [12, 75, 47, 26, 76, 48],
-      [39, 54, 24, 14, 55, 25],
-      [22, 45, 15, 41, 46, 16],
-
-      // 36
-      [6, 151, 121, 14, 152, 122],
-      [6, 75, 47, 34, 76, 48],
-      [46, 54, 24, 10, 55, 25],
-      [2, 45, 15, 64, 46, 16],
-
-      // 37
-      [17, 152, 122, 4, 153, 123],
-      [29, 74, 46, 14, 75, 47],
-      [49, 54, 24, 10, 55, 25],
-      [24, 45, 15, 46, 46, 16],
-
-      // 38
-      [4, 152, 122, 18, 153, 123],
-      [13, 74, 46, 32, 75, 47],
-      [48, 54, 24, 14, 55, 25],
-      [42, 45, 15, 32, 46, 16],
-
-      // 39
-      [20, 147, 117, 4, 148, 118],
-      [40, 75, 47, 7, 76, 48],
-      [43, 54, 24, 22, 55, 25],
-      [10, 45, 15, 67, 46, 16],
-
-      // 40
-      [19, 148, 118, 6, 149, 119],
-      [18, 75, 47, 31, 76, 48],
-      [34, 54, 24, 34, 55, 25],
-      [20, 45, 15, 61, 46, 16]
-    ];
-
-    var qrRSBlock = function(totalCount, dataCount) {
-      var _this = {};
-      _this.totalCount = totalCount;
-      _this.dataCount = dataCount;
-      return _this;
-    };
-
-    var _this = {};
-
-    var getRsBlockTable = function(typeNumber, errorCorrectionLevel) {
-
-      switch(errorCorrectionLevel) {
-      case QRErrorCorrectionLevel.L :
-        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
-      case QRErrorCorrectionLevel.M :
-        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
-      case QRErrorCorrectionLevel.Q :
-        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
-      case QRErrorCorrectionLevel.H :
-        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
-      default :
-        return undefined;
-      }
-    };
-
-    _this.getRSBlocks = function(typeNumber, errorCorrectionLevel) {
-
-      var rsBlock = getRsBlockTable(typeNumber, errorCorrectionLevel);
-
-      if (typeof rsBlock == 'undefined') {
-        throw 'bad rs block @ typeNumber:' + typeNumber +
-            '/errorCorrectionLevel:' + errorCorrectionLevel;
-      }
-
-      var length = rsBlock.length / 3;
-
-      var list = [];
-
-      for (var i = 0; i < length; i += 1) {
-
-        var count = rsBlock[i * 3 + 0];
-        var totalCount = rsBlock[i * 3 + 1];
-        var dataCount = rsBlock[i * 3 + 2];
-
-        for (var j = 0; j < count; j += 1) {
-          list.push(qrRSBlock(totalCount, dataCount) );
-        }
-      }
-
-      return list;
-    };
-
-    return _this;
-  }();
-
-  //---------------------------------------------------------------------
-  // qrBitBuffer
-  //---------------------------------------------------------------------
-
-  var qrBitBuffer = function() {
-
-    var _buffer = [];
-    var _length = 0;
-
-    var _this = {};
-
-    _this.getBuffer = function() {
-      return _buffer;
-    };
-
-    _this.getAt = function(index) {
-      var bufIndex = Math.floor(index / 8);
-      return ( (_buffer[bufIndex] >>> (7 - index % 8) ) & 1) == 1;
-    };
-
-    _this.put = function(num, length) {
-      for (var i = 0; i < length; i += 1) {
-        _this.putBit( ( (num >>> (length - i - 1) ) & 1) == 1);
-      }
-    };
-
-    _this.getLengthInBits = function() {
-      return _length;
-    };
-
-    _this.putBit = function(bit) {
-
-      var bufIndex = Math.floor(_length / 8);
-      if (_buffer.length <= bufIndex) {
-        _buffer.push(0);
-      }
-
-      if (bit) {
-        _buffer[bufIndex] |= (0x80 >>> (_length % 8) );
-      }
-
-      _length += 1;
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // qrNumber
-  //---------------------------------------------------------------------
-
-  var qrNumber = function(data) {
-
-    var _mode = QRMode.MODE_NUMBER;
-    var _data = data;
-
-    var _this = {};
-
-    _this.getMode = function() {
-      return _mode;
-    };
-
-    _this.getLength = function(buffer) {
-      return _data.length;
-    };
-
-    _this.write = function(buffer) {
-
-      var data = _data;
-
-      var i = 0;
-
-      while (i + 2 < data.length) {
-        buffer.put(strToNum(data.substring(i, i + 3) ), 10);
-        i += 3;
-      }
-
-      if (i < data.length) {
-        if (data.length - i == 1) {
-          buffer.put(strToNum(data.substring(i, i + 1) ), 4);
-        } else if (data.length - i == 2) {
-          buffer.put(strToNum(data.substring(i, i + 2) ), 7);
-        }
-      }
-    };
-
-    var strToNum = function(s) {
-      var num = 0;
-      for (var i = 0; i < s.length; i += 1) {
-        num = num * 10 + chatToNum(s.charAt(i) );
-      }
-      return num;
-    };
-
-    var chatToNum = function(c) {
-      if ('0' <= c && c <= '9') {
-        return c.charCodeAt(0) - '0'.charCodeAt(0);
-      }
-      throw 'illegal char :' + c;
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // qrAlphaNum
-  //---------------------------------------------------------------------
-
-  var qrAlphaNum = function(data) {
-
-    var _mode = QRMode.MODE_ALPHA_NUM;
-    var _data = data;
-
-    var _this = {};
-
-    _this.getMode = function() {
-      return _mode;
-    };
-
-    _this.getLength = function(buffer) {
-      return _data.length;
-    };
-
-    _this.write = function(buffer) {
-
-      var s = _data;
-
-      var i = 0;
-
-      while (i + 1 < s.length) {
-        buffer.put(
-          getCode(s.charAt(i) ) * 45 +
-          getCode(s.charAt(i + 1) ), 11);
-        i += 2;
-      }
-
-      if (i < s.length) {
-        buffer.put(getCode(s.charAt(i) ), 6);
-      }
-    };
-
-    var getCode = function(c) {
-
-      if ('0' <= c && c <= '9') {
-        return c.charCodeAt(0) - '0'.charCodeAt(0);
-      } else if ('A' <= c && c <= 'Z') {
-        return c.charCodeAt(0) - 'A'.charCodeAt(0) + 10;
-      } else {
-        switch (c) {
-        case ' ' : return 36;
-        case '$' : return 37;
-        case '%' : return 38;
-        case '*' : return 39;
-        case '+' : return 40;
-        case '-' : return 41;
-        case '.' : return 42;
-        case '/' : return 43;
-        case ':' : return 44;
-        default :
-          throw 'illegal char :' + c;
-        }
-      }
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // qr8BitByte
-  //---------------------------------------------------------------------
-
-  var qr8BitByte = function(data) {
-
-    var _mode = QRMode.MODE_8BIT_BYTE;
-    var _data = data;
-    var _bytes = qrcode.stringToBytes(data);
-
-    var _this = {};
-
-    _this.getMode = function() {
-      return _mode;
-    };
-
-    _this.getLength = function(buffer) {
-      return _bytes.length;
-    };
-
-    _this.write = function(buffer) {
-      for (var i = 0; i < _bytes.length; i += 1) {
-        buffer.put(_bytes[i], 8);
-      }
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // qrKanji
-  //---------------------------------------------------------------------
-
-  var qrKanji = function(data) {
-
-    var _mode = QRMode.MODE_KANJI;
-    var _data = data;
-
-    var stringToBytes = qrcode.stringToBytesFuncs['SJIS'];
-    if (!stringToBytes) {
-      throw 'sjis not supported.';
-    }
-    !function(c, code) {
-      // self test for sjis support.
-      var test = stringToBytes(c);
-      if (test.length != 2 || ( (test[0] << 8) | test[1]) != code) {
-        throw 'sjis not supported.';
-      }
-    }('\u53cb', 0x9746);
-
-    var _bytes = stringToBytes(data);
-
-    var _this = {};
-
-    _this.getMode = function() {
-      return _mode;
-    };
-
-    _this.getLength = function(buffer) {
-      return ~~(_bytes.length / 2);
-    };
-
-    _this.write = function(buffer) {
-
-      var data = _bytes;
-
-      var i = 0;
-
-      while (i + 1 < data.length) {
-
-        var c = ( (0xff & data[i]) << 8) | (0xff & data[i + 1]);
-
-        if (0x8140 <= c && c <= 0x9FFC) {
-          c -= 0x8140;
-        } else if (0xE040 <= c && c <= 0xEBBF) {
-          c -= 0xC140;
-        } else {
-          throw 'illegal char at ' + (i + 1) + '/' + c;
-        }
-
-        c = ( (c >>> 8) & 0xff) * 0xC0 + (c & 0xff);
-
-        buffer.put(c, 13);
-
-        i += 2;
-      }
-
-      if (i < data.length) {
-        throw 'illegal char at ' + (i + 1);
-      }
-    };
-
-    return _this;
-  };
-
-  //=====================================================================
-  // GIF Support etc.
-  //
-
-  //---------------------------------------------------------------------
-  // byteArrayOutputStream
-  //---------------------------------------------------------------------
-
-  var byteArrayOutputStream = function() {
-
-    var _bytes = [];
-
-    var _this = {};
-
-    _this.writeByte = function(b) {
-      _bytes.push(b & 0xff);
-    };
-
-    _this.writeShort = function(i) {
-      _this.writeByte(i);
-      _this.writeByte(i >>> 8);
-    };
-
-    _this.writeBytes = function(b, off, len) {
-      off = off || 0;
-      len = len || b.length;
-      for (var i = 0; i < len; i += 1) {
-        _this.writeByte(b[i + off]);
-      }
-    };
-
-    _this.writeString = function(s) {
-      for (var i = 0; i < s.length; i += 1) {
-        _this.writeByte(s.charCodeAt(i) );
-      }
-    };
-
-    _this.toByteArray = function() {
-      return _bytes;
-    };
-
-    _this.toString = function() {
-      var s = '';
-      s += '[';
-      for (var i = 0; i < _bytes.length; i += 1) {
-        if (i > 0) {
-          s += ',';
-        }
-        s += _bytes[i];
-      }
-      s += ']';
-      return s;
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // base64EncodeOutputStream
-  //---------------------------------------------------------------------
-
-  var base64EncodeOutputStream = function() {
-
-    var _buffer = 0;
-    var _buflen = 0;
-    var _length = 0;
-    var _base64 = '';
-
-    var _this = {};
-
-    var writeEncoded = function(b) {
-      _base64 += String.fromCharCode(encode(b & 0x3f) );
-    };
-
-    var encode = function(n) {
-      if (n < 0) {
-        // error.
-      } else if (n < 26) {
-        return 0x41 + n;
-      } else if (n < 52) {
-        return 0x61 + (n - 26);
-      } else if (n < 62) {
-        return 0x30 + (n - 52);
-      } else if (n == 62) {
-        return 0x2b;
-      } else if (n == 63) {
-        return 0x2f;
-      }
-      throw 'n:' + n;
-    };
-
-    _this.writeByte = function(n) {
-
-      _buffer = (_buffer << 8) | (n & 0xff);
-      _buflen += 8;
-      _length += 1;
-
-      while (_buflen >= 6) {
-        writeEncoded(_buffer >>> (_buflen - 6) );
-        _buflen -= 6;
-      }
-    };
-
-    _this.flush = function() {
-
-      if (_buflen > 0) {
-        writeEncoded(_buffer << (6 - _buflen) );
-        _buffer = 0;
-        _buflen = 0;
-      }
-
-      if (_length % 3 != 0) {
-        // padding
-        var padlen = 3 - _length % 3;
-        for (var i = 0; i < padlen; i += 1) {
-          _base64 += '=';
-        }
-      }
-    };
-
-    _this.toString = function() {
-      return _base64;
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // base64DecodeInputStream
-  //---------------------------------------------------------------------
-
-  var base64DecodeInputStream = function(str) {
-
-    var _str = str;
-    var _pos = 0;
-    var _buffer = 0;
-    var _buflen = 0;
-
-    var _this = {};
-
-    _this.read = function() {
-
-      while (_buflen < 8) {
-
-        if (_pos >= _str.length) {
-          if (_buflen == 0) {
-            return -1;
-          }
-          throw 'unexpected end of file./' + _buflen;
-        }
-
-        var c = _str.charAt(_pos);
-        _pos += 1;
-
-        if (c == '=') {
-          _buflen = 0;
-          return -1;
-        } else if (c.match(/^\s$/) ) {
-          // ignore if whitespace.
-          continue;
-        }
-
-        _buffer = (_buffer << 6) | decode(c.charCodeAt(0) );
-        _buflen += 6;
-      }
-
-      var n = (_buffer >>> (_buflen - 8) ) & 0xff;
-      _buflen -= 8;
-      return n;
-    };
-
-    var decode = function(c) {
-      if (0x41 <= c && c <= 0x5a) {
-        return c - 0x41;
-      } else if (0x61 <= c && c <= 0x7a) {
-        return c - 0x61 + 26;
-      } else if (0x30 <= c && c <= 0x39) {
-        return c - 0x30 + 52;
-      } else if (c == 0x2b) {
-        return 62;
-      } else if (c == 0x2f) {
-        return 63;
-      } else {
-        throw 'c:' + c;
-      }
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // gifImage (B/W)
-  //---------------------------------------------------------------------
-
-  var gifImage = function(width, height) {
-
-    var _width = width;
-    var _height = height;
-    var _data = new Array(width * height);
-
-    var _this = {};
-
-    _this.setPixel = function(x, y, pixel) {
-      _data[y * _width + x] = pixel;
-    };
-
-    _this.write = function(out) {
-
-      //---------------------------------
-      // GIF Signature
-
-      out.writeString('GIF87a');
-
-      //---------------------------------
-      // Screen Descriptor
-
-      out.writeShort(_width);
-      out.writeShort(_height);
-
-      out.writeByte(0x80); // 2bit
-      out.writeByte(0);
-      out.writeByte(0);
-
-      //---------------------------------
-      // Global Color Map
-
-      // black
-      out.writeByte(0x00);
-      out.writeByte(0x00);
-      out.writeByte(0x00);
-
-      // white
-      out.writeByte(0xff);
-      out.writeByte(0xff);
-      out.writeByte(0xff);
-
-      //---------------------------------
-      // Image Descriptor
-
-      out.writeString(',');
-      out.writeShort(0);
-      out.writeShort(0);
-      out.writeShort(_width);
-      out.writeShort(_height);
-      out.writeByte(0);
-
-      //---------------------------------
-      // Local Color Map
-
-      //---------------------------------
-      // Raster Data
-
-      var lzwMinCodeSize = 2;
-      var raster = getLZWRaster(lzwMinCodeSize);
-
-      out.writeByte(lzwMinCodeSize);
-
-      var offset = 0;
-
-      while (raster.length - offset > 255) {
-        out.writeByte(255);
-        out.writeBytes(raster, offset, 255);
-        offset += 255;
-      }
-
-      out.writeByte(raster.length - offset);
-      out.writeBytes(raster, offset, raster.length - offset);
-      out.writeByte(0x00);
-
-      //---------------------------------
-      // GIF Terminator
-      out.writeString(';');
-    };
-
-    var bitOutputStream = function(out) {
-
-      var _out = out;
-      var _bitLength = 0;
-      var _bitBuffer = 0;
-
-      var _this = {};
-
-      _this.write = function(data, length) {
-
-        if ( (data >>> length) != 0) {
-          throw 'length over';
-        }
-
-        while (_bitLength + length >= 8) {
-          _out.writeByte(0xff & ( (data << _bitLength) | _bitBuffer) );
-          length -= (8 - _bitLength);
-          data >>>= (8 - _bitLength);
-          _bitBuffer = 0;
-          _bitLength = 0;
-        }
-
-        _bitBuffer = (data << _bitLength) | _bitBuffer;
-        _bitLength = _bitLength + length;
-      };
-
-      _this.flush = function() {
-        if (_bitLength > 0) {
-          _out.writeByte(_bitBuffer);
-        }
-      };
-
-      return _this;
-    };
-
-    var getLZWRaster = function(lzwMinCodeSize) {
-
-      var clearCode = 1 << lzwMinCodeSize;
-      var endCode = (1 << lzwMinCodeSize) + 1;
-      var bitLength = lzwMinCodeSize + 1;
-
-      // Setup LZWTable
-      var table = lzwTable();
-
-      for (var i = 0; i < clearCode; i += 1) {
-        table.add(String.fromCharCode(i) );
-      }
-      table.add(String.fromCharCode(clearCode) );
-      table.add(String.fromCharCode(endCode) );
-
-      var byteOut = byteArrayOutputStream();
-      var bitOut = bitOutputStream(byteOut);
-
-      // clear code
-      bitOut.write(clearCode, bitLength);
-
-      var dataIndex = 0;
-
-      var s = String.fromCharCode(_data[dataIndex]);
-      dataIndex += 1;
-
-      while (dataIndex < _data.length) {
-
-        var c = String.fromCharCode(_data[dataIndex]);
-        dataIndex += 1;
-
-        if (table.contains(s + c) ) {
-
-          s = s + c;
-
-        } else {
-
-          bitOut.write(table.indexOf(s), bitLength);
-
-          if (table.size() < 0xfff) {
-
-            if (table.size() == (1 << bitLength) ) {
-              bitLength += 1;
-            }
-
-            table.add(s + c);
-          }
-
-          s = c;
-        }
-      }
-
-      bitOut.write(table.indexOf(s), bitLength);
-
-      // end code
-      bitOut.write(endCode, bitLength);
-
-      bitOut.flush();
-
-      return byteOut.toByteArray();
-    };
-
-    var lzwTable = function() {
-
-      var _map = {};
-      var _size = 0;
-
-      var _this = {};
-
-      _this.add = function(key) {
-        if (_this.contains(key) ) {
-          throw 'dup key:' + key;
-        }
-        _map[key] = _size;
-        _size += 1;
-      };
-
-      _this.size = function() {
-        return _size;
-      };
-
-      _this.indexOf = function(key) {
-        return _map[key];
-      };
-
-      _this.contains = function(key) {
-        return typeof _map[key] != 'undefined';
-      };
-
-      return _this;
-    };
-
-    return _this;
-  };
-
-  var createDataURL = function(width, height, getPixel) {
-    var gif = gifImage(width, height);
-    for (var y = 0; y < height; y += 1) {
-      for (var x = 0; x < width; x += 1) {
-        gif.setPixel(x, y, getPixel(x, y) );
-      }
-    }
-
-    var b = byteArrayOutputStream();
-    gif.write(b);
-
-    var base64 = base64EncodeOutputStream();
-    var bytes = b.toByteArray();
-    for (var i = 0; i < bytes.length; i += 1) {
-      base64.writeByte(bytes[i]);
-    }
-    base64.flush();
-
-    return 'data:image/gif;base64,' + base64;
-  };
-
-  //---------------------------------------------------------------------
-  // returns qrcode function.
-
-  return qrcode;
-}();
-
-// multibyte support
-!function() {
-
-  qrcode.stringToBytesFuncs['UTF-8'] = function(s) {
-    // http://stackoverflow.com/questions/18729405/how-to-convert-utf8-string-to-byte-array
-    function toUTF8Array(str) {
-      var utf8 = [];
-      for (var i=0; i < str.length; i++) {
-        var charcode = str.charCodeAt(i);
-        if (charcode < 0x80) utf8.push(charcode);
-        else if (charcode < 0x800) {
-          utf8.push(0xc0 | (charcode >> 6),
-              0x80 | (charcode & 0x3f));
-        }
-        else if (charcode < 0xd800 || charcode >= 0xe000) {
-          utf8.push(0xe0 | (charcode >> 12),
-              0x80 | ((charcode>>6) & 0x3f),
-              0x80 | (charcode & 0x3f));
-        }
-        // surrogate pair
-        else {
-          i++;
-          // UTF-16 encodes 0x10000-0x10FFFF by
-          // subtracting 0x10000 and splitting the
-          // 20 bits of 0x0-0xFFFFF into two halves
-          charcode = 0x10000 + (((charcode & 0x3ff)<<10)
-            | (str.charCodeAt(i) & 0x3ff));
-          utf8.push(0xf0 | (charcode >>18),
-              0x80 | ((charcode>>12) & 0x3f),
-              0x80 | ((charcode>>6) & 0x3f),
-              0x80 | (charcode & 0x3f));
-        }
-      }
-      return utf8;
-    }
-    return toUTF8Array(s);
-  };
-
-}();
-
-;;
-
-  // 把矩阵渲染到 canvas
-  function drawQrToCanvas(text, px) {
-    const q = qrcode(0, 'M');
-    q.addData(text);
-    q.make();
-    const size = q.getModuleCount();
-    const quiet = 4; // 静区
-    const scale = Math.max(2, Math.floor(px / (size + quiet * 2)));
-    const dim = (size + quiet * 2) * scale;
-    const cv = document.createElement('canvas');
-    cv.width = dim; cv.height = dim;
-    const ctx = cv.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, dim, dim);
-    ctx.fillStyle = '#000';
-    for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
-      if (q.isDark(r, c)) ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
-    }
-    return cv;
-  }
-
   // ---------- 工具函数 ----------
   function throttle(fn, ms) {
     let last = 0, timer = null;
@@ -2845,9 +520,6 @@ var qrcode = function() {
   //   3. 卡片内的字段全部从其文本按正则抽取
   // 这样即使 class 改名也能继续工作。
   // ==========================================================================
-  // 地图页诊断信息（供控制台排查结构变化用）
-  const MAP_STATE = { detected: false };
-
   // 找出承载房源列表的容器。
   //
   // 注意：这里不能简单缓存「第一个链接的某个祖先」——
@@ -3252,7 +924,7 @@ var qrcode = function() {
       cb.type = 'checkbox';
       cb.dataset.houseCode = info.code;
       cb.title = info.community + ' ' + info.price;
-      cb.style.cssText = 'cursor:pointer;width:12px;height:12px;margin:0;padding:0;vertical-align:middle;display:block;margin:0 auto';
+      cb.style.cssText = 'cursor:pointer;width:15px;height:15px;margin:0;padding:0;vertical-align:middle;display:block;margin:0 auto';
       if (STATE.checkedMap.has(info.code)) cb.checked = true;
       cb.addEventListener('change', () => {
         if (cb.checked) {
@@ -3314,11 +986,11 @@ var qrcode = function() {
     if (header.querySelector('th') && !header.querySelector('.' + CB_TH_CLS)) {
       const th = document.createElement('th');
       th.className = CB_TH_CLS;
-      th.style.cssText = 'width:22px!important;min-width:22px!important;max-width:22px!important;padding:0 1px!important;text-align:center';
+      th.style.cssText = 'width:26px!important;min-width:26px!important;max-width:26px!important;padding:0 1px!important;text-align:center';
       const all = document.createElement('input');
       all.type = 'checkbox';
       all.title = '全选本页';
-      all.style.cssText = 'cursor:pointer;width:12px;height:12px;margin:0;padding:0;vertical-align:middle';
+      all.style.cssText = 'cursor:pointer;width:15px;height:15px;margin:0;padding:0;vertical-align:middle';
       all.addEventListener('change', () => {
         document.querySelectorAll('.' + CB_TD_CLS + ' input').forEach(cb => {
           cb.checked = all.checked;
@@ -3336,12 +1008,12 @@ var qrcode = function() {
       if (!info) continue;
       const td = document.createElement('td');
       td.className = CB_TD_CLS;
-      td.style.cssText = 'width:22px!important;min-width:22px!important;max-width:22px!important;padding:0 1px!important;text-align:center;vertical-align:middle;line-height:1';
+      td.style.cssText = 'width:26px!important;min-width:26px!important;max-width:26px!important;padding:0 1px!important;text-align:center;vertical-align:middle;line-height:1';
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.dataset.houseCode = info.code;
       cb.title = info.community + ' ' + info.price;
-      cb.style.cssText = 'cursor:pointer;width:12px;height:12px;margin:0;padding:0;vertical-align:middle;display:block;margin:0 auto';
+      cb.style.cssText = 'cursor:pointer;width:15px;height:15px;margin:0;padding:0;vertical-align:middle;display:block;margin:0 auto';
       if (STATE.checkedMap.has(info.code)) cb.checked = true;
       cb.addEventListener('change', () => {
         if (cb.checked) {
@@ -3366,6 +1038,162 @@ var qrcode = function() {
     });
     // 地图找房页的卡片复选框同样要恢复
     syncMapCheckedStates();
+  }
+
+  // ==========================================================================
+  // 批量加关注 / 取消关注（直接调用真实接口，4 并发，无浮窗）
+  // 关注：POST https://house.link.lianjia.com/feed/addFollow
+  //       Content-Type: application/x-www-form-urlencoded
+  //       bizId=<housedelCode>&bizType=10&followId=<ucid>&originId=90
+  // 取消：POST https://house.link.lianjia.com/feed/cancelAttention
+  //       Content-Type: application/x-www-form-urlencoded
+  //       agentId=<ucid>&houseDelId=<housedelCode>
+  // 本地记录：
+  //   · lbs-follow-open-state = { followed:[...], unfollowed:[...] } 打开时状态
+  //   · lbs-follow-list = 本次新关注的编号，供「取消刚才的关注」批量取消
+  // ==========================================================================
+  const FOLLOW_KEY = 'lbs-follow-list';
+  const OPEN_STATE_KEY = 'lbs-follow-open-state';
+  const ADD_FOLLOW_URL = 'https://house.link.lianjia.com/feed/addFollow';
+  const CANCEL_FOLLOW_URL = 'https://house.link.lianjia.com/feed/cancelAttention';
+
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+  function getCookie(name) {
+    const m = document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]*)'));
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+  function getAgentUcid() {
+    let ucid = getCookie('login_ucid');
+    if (!ucid) {
+      const m = (getCookie('_lianjia_link_snid') || '').match(/^(\d+):/);
+      if (m) ucid = m[1];
+    }
+    return ucid;
+  }
+  function getFollowList() {
+    try { return JSON.parse(localStorage.getItem(FOLLOW_KEY) || '[]'); }
+    catch (e) { return []; }
+  }
+  function saveFollowList(list) {
+    try { localStorage.setItem(FOLLOW_KEY, JSON.stringify(list)); } catch (e) { /* 忽略 */ }
+  }
+  function getOpenState() {
+    try {
+      const o = JSON.parse(localStorage.getItem(OPEN_STATE_KEY) || '{}');
+      return {
+        followed: Array.isArray(o.followed) ? o.followed : [],
+        unfollowed: Array.isArray(o.unfollowed) ? o.unfollowed : []
+      };
+    } catch (e) { return { followed: [], unfollowed: [] }; }
+  }
+  function saveOpenState(code, wasFollowing) {
+    const o = getOpenState();
+    const grp = wasFollowing ? 'followed' : 'unfollowed';
+    const other = wasFollowing ? 'unfollowed' : 'followed';
+    o[other] = o[other].filter(c => c !== code);
+    if (o[grp].indexOf(code) < 0) o[grp].push(code);
+    try { localStorage.setItem(OPEN_STATE_KEY, JSON.stringify(o)); } catch (e) { /* 忽略 */ }
+  }
+  function getKnownOpenState(code) {
+    const o = getOpenState();
+    if (o.followed.indexOf(code) >= 0) return true;
+    if (o.unfollowed.indexOf(code) >= 0) return false;
+    return null;
+  }
+
+  async function postFollow(url, body) {
+    const ucid = getAgentUcid();
+    const headers = {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'accept': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest'
+    };
+    if (ucid) headers['lianjia_bucid'] = ucid;
+    const r = await fetch(url, {
+      method: 'POST', headers: headers, body: body, credentials: 'include'
+    });
+    let j = null;
+    try { j = await r.json(); } catch (e) { /* 非 JSON 响应按状态码判断 */ }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (j && (j.success === false || j.ok === false)) {
+      throw new Error(j.message || j.msg || j.error_msg || '接口返回失败');
+    }
+    // 链家返回 message 为「帮手，操作成功」，code/status 可能是字符串状态而非数字错误码
+    // 只有数字型非零 code/status 且文案不含「成功」时才判失败
+    const msg = j ? String(j.message || j.msg || j.error_msg || '') : '';
+    const numOf = v => (v != null && v !== '' && !isNaN(Number(v))) ? Number(v) : null;
+    const c = j ? numOf(j.code) : null, st = j ? numOf(j.status) : null;
+    if (!/成功|success|ok/i.test(msg)
+      && ((c != null && c !== 0 && c !== 200) || (st != null && st !== 0 && st !== 200))) {
+      throw new Error(msg || ('code=' + (c != null ? c : j.code) + ' status=' + (st != null ? st : j.status)));
+    }
+    return true;
+  }
+  function followOne(code) {
+    const ucid = getAgentUcid();
+    return postFollow(ADD_FOLLOW_URL,
+      'bizId=' + encodeURIComponent(code) + '&bizType=10&followId=' + encodeURIComponent(ucid) + '&originId=90');
+  }
+  function cancelOne(code) {
+    const ucid = getAgentUcid();
+    return postFollow(CANCEL_FOLLOW_URL,
+      'agentId=' + encodeURIComponent(ucid) + '&houseDelId=' + encodeURIComponent(code));
+  }
+
+  // 批量加关注：已关注直接跳过并记录，未关注/未知直接并发调接口
+  async function onFollowChecked() {
+    if (STATE.busy) { toast('正在处理，请稍候'); return; }
+    const codes = [...STATE.checkedMap.keys()].filter(c => /^\d{8,}$/.test(c));
+    if (!codes.length) { toast('请先勾选房源（无编号的地图卡片无法加关注）'); return; }
+    const ucid = getAgentUcid();
+    if (!ucid) { toast('未取到登录经纪人 ucid（login_ucid），请刷新页面后重试'); return; }
+    STATE.busy = true;
+    const record = new Set(getFollowList());
+    let ok = 0, skipped = 0;
+    const failed = [], jobs = [];
+    for (const code of codes) {
+      if (getKnownOpenState(code) === true) { skipped++; continue; }
+      jobs.push(code);
+    }
+    try {
+      const results = await poolLimit(jobs.map(code => () => followOne(code)), 4);
+      results.forEach((r, i) => {
+        if (r.ok) { ok++; saveOpenState(jobs[i], false); record.add(jobs[i]); }
+        else failed.push(jobs[i] + '(' + (r.e && r.e.message || r.e) + ')');
+      });
+    } finally {
+      saveFollowList([...record]);
+      STATE.busy = false;
+    }
+    toast('已关注 ' + ok + ' 套（接口并发）'
+      + (skipped ? '，' + skipped + ' 套原本已关注已跳过' : '')
+      + (failed.length ? '；' + failed.length + ' 套未成功：' + failed.join(',') : ''));
+    if (ok) updateToolbarBadge();
+  }
+
+  // 一键取消刚才（本地记录里）的关注：逐套带自己的 houseDelId，4 并发
+  async function onUnfollowChecked() {
+    if (STATE.busy) { toast('正在处理，请稍候'); return; }
+    const list = getFollowList();
+    if (!list.length) { toast('没有已记录的关注'); return; }
+    const ucid = getAgentUcid();
+    if (!ucid) { toast('未取到登录经纪人 ucid（login_ucid），请刷新页面后重试'); return; }
+    STATE.busy = true;
+    let ok = 0;
+    const failed = [];
+    try {
+      const results = await poolLimit(list.map(code => () => cancelOne(code)), 4);
+      results.forEach((r, i) => {
+        if (r.ok) ok++;
+        else failed.push(list[i] + '(' + (r.e && r.e.message || r.e) + ')');
+      });
+    } finally {
+      saveFollowList([]);   // 无论成功与否清空记录，下次操作从干净状态开始
+      STATE.busy = false;
+    }
+    toast('已取消关注 ' + ok + ' 套'
+      + (failed.length ? '；' + failed.length + ' 套未成功：' + failed.join(',') : '')
+      + '。记录已清空');
   }
 
   // ---------- 悬浮工具栏（圆球 + 悬停/拖拽展开面板） ----------
@@ -3421,26 +1249,12 @@ var qrcode = function() {
     bar.appendChild(title);
     bar.appendChild(mkBtn('生成批量分享码（Link扫码）', '#409eff', onFlintQr));
     bar.appendChild(mkBtn('导出对比表（Excel）', '#67c23a', onExportExcel));
-    bar.appendChild(mkBtn('全选本页', '#909399', () => {
-      // 列表页有表头全选框；地图找房页是卡片列表，没有表头，改为按卡片全选
-      const th = document.querySelectorAll('.' + CB_TH_CLS + ' input')[0];
-      if (th) { th.click(); return; }
-      const mapCards = findMapCards();
-      if (!mapCards.length) { toast('未识别到房源列表'); return; }
-      const allChecked = mapCards.every(c => {
-        const cb = c.el.querySelector('.' + CB_CARD_CLS + ' input');
-        return cb && cb.checked;
-      });
-      selectAllMapCards(!allChecked);
-      toast(allChecked ? '已取消全选' : '已全选 ' + mapCards.length + ' 套');
-    }));
+    bar.appendChild(mkBtn('加关注（选中房源）', '#e6a23c', onFollowChecked));
+    bar.appendChild(mkBtn('取消刚才的关注', '#ff9f43', onUnfollowChecked));
     bar.appendChild(mkBtn('清空已选', '#f56c6c', () => {
       clearChecked();
       toast('已清空勾选');
     }));
-    // 诊断按钮：链家前端结构变动时，用它把当前页面的结构信息复制出来，
-    // 便于核对「复选框没出现」到底是没识别到房源，还是页面结构变了。
-    bar.appendChild(mkBtn('复制页面结构（排查用）', '#909399', onCopyDiag));
     wrap.appendChild(bar);
     wrap.appendChild(ball);
 
@@ -3559,96 +1373,6 @@ var qrcode = function() {
     updateToolbarBadge();
   }
 
-  // ---------- 诊断：把当前页面的房源列表结构复制到剪贴板 ----------
-  function onCopyDiag() {
-    const out = [];
-    const desc = function (el) {
-      if (!el) return '(无)';
-      let s = el.tagName;
-      if (el.id) s += '#' + el.id;
-      if (el.className && typeof el.className === 'string') {
-        s += '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.');
-      }
-      return s;
-    };
-    const chainOf = function (el, depth) {
-      const a = [];
-      let p = el;
-      for (let k = 0; k < (depth || 5) && p; k++) { a.push(desc(p)); p = p.parentElement; }
-      return a.join(' < ');
-    };
-
-    out.push('===== 基础 =====');
-    out.push('URL: ' + location.href);
-    out.push('是否地图页: ' + /\/search\/sale\/mapSearch/i.test(location.pathname + location.search));
-    out.push('已注入: ' + document.querySelectorAll('.' + CB_CARD_CLS + ' input').length + ' 个');
-
-    out.push('');
-    out.push('===== 第1步：找房源编号节点 =====');
-    const links = findHouseLinks(document);
-    out.push('找到 ' + links.length + ' 个');
-    const allA = document.querySelectorAll('a[href]');
-    let aWithCode = 0;
-    allA.forEach(function (a) {
-      const h = a.getAttribute('href') || '';
-      if (h.indexOf('housedelCode=') >= 0 || h.indexOf('/ershoufang/') >= 0) aWithCode++;
-    });
-    out.push('全页 a[href] 总数: ' + allA.length + '，其中带房源编号特征: ' + aWithCode);
-    if (links.length) {
-      out.push('样例:');
-      links.slice(0, 3).forEach(function (x) {
-        out.push('  code=' + x.code + ' 节点=' + desc(x.node) + ' 链=' + chainOf(x.node, 4));
-      });
-    }
-
-    out.push('');
-    out.push('===== 第2步：页面所有图片（房源图）=====');
-    const imgs = Array.from(document.querySelectorAll('img')).filter(function (im) {
-      const r = im.getBoundingClientRect();
-      return r.width > 40 && r.height > 40;
-    });
-    out.push('可见大图 ' + imgs.length + ' 张');
-    imgs.slice(0, 4).forEach(function (im) {
-      out.push('  ' + im.tagName + ' src=' + (im.getAttribute('src') || '').slice(0, 80)
-        + ' 链=' + chainOf(im, 5));
-    });
-
-    out.push('');
-    out.push('===== 第3步：含单价(元/平)文本的容器 =====');
-    let priceBoxes = [];
-    document.querySelectorAll('div,li,section,article').forEach(function (el) {
-      const t = el.textContent || '';
-      if (/\d[\d.]*\s*元\s*\/\s*平/.test(t) && t.length < 400) priceBoxes.push(el);
-    });
-    out.push('找到 ' + priceBoxes.length + ' 个候选');
-    priceBoxes.slice(0, 4).forEach(function (el) {
-      out.push('  ' + desc(el) + ' 有图=' + !!el.querySelector('img')
-        + ' 文本=' + (el.textContent || '').replace(/\s+/g, ' ').slice(0, 120));
-    });
-
-    out.push('');
-    out.push('===== 第4步：最终识别结果 =====');
-    const cards = findMapCards();
-    out.push('卡片数: ' + cards.length);
-    cards.slice(0, 2).forEach(function (c, i) {
-      out.push('--- 卡片' + (i + 1) + ' code=' + c.code + ' noCode=' + !!c.noCode);
-      out.push('  链: ' + chainOf(c.el, 5));
-      out.push('  文本: ' + cardText(c.el).slice(0, 200));
-    });
-
-    const text = out.join('\n');
-    console.log('[Link批量分享] 页面结构诊断:\n' + text);
-    window.__lbsDiag = text;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(
-        function () { toast('诊断信息已复制到剪贴板'); },
-        function () { window.prompt('请手动复制下面的诊断信息：', text); }
-      );
-    } else {
-      window.prompt('请手动复制下面的诊断信息：', text);
-    }
-  }
-
   function updateToolbarBadge() {
     const el = document.getElementById('lbs-count');
     if (el) el.textContent = '已选 ' + STATE.checkedMap.size + ' 套';
@@ -3665,62 +1389,19 @@ var qrcode = function() {
   }
 
   // ---------- 火石批量分享码（Link APP 扫码 → 多套房源带看报告批量分享） ----------
-  // 机制（实测自火石物料页 houseInfo 的「分享至手机」）：
-  //   1) POST /flint/appparams  提交房源批次 → 返回 reportCode（形如 Flint:SHARE:<hash>）
-  //   2) 二维码内容 = https://huoshi.ke.com/app/daikanreport?daikanReport=<reportCode>
-  //      该页会提示「请使用link或者A+打开」，Link APP 扫一扫即可打开多套房源的带看报告并自行分享。
+  // 机制：拼出火石物料页 URL，在隐藏 iframe 内模拟点击「分享至手机」，取回官方二维码。
   const FLINT_ORIGIN = 'https://flint.lianjia.com';
-  const REPORT_HOST = 'https://huoshi.ke.com';
 
-  // 城市信息：优先从 URL / DOM 标记取，取不到时用默认上海
-  function getCityId() {
-    const pats = [/[?&]cityId=(\d+)/, /[?&]city_id=(\d+)/, /\/(\d{4})\//];
-    for (const p of pats) {
-      const m = location.href.match(p);
-      if (m) return m[1];
-    }
-    const sel = document.querySelector('[data-city-id],[data-cityid],[cityid]');
-    if (sel) {
-      const v = sel.getAttribute('data-city-id') || sel.getAttribute('data-cityid') || sel.getAttribute('cityid');
-      if (v) return v;
-    }
-    // 全局变量兜底
-    for (const k of ['cityId', 'CITY_ID', '__CITY_ID__', 'cityCode', 'g_cityId']) {
-      try { if (window[k]) return String(window[k]); } catch (e) { /* 忽略 */ }
-    }
-    return '310000';
-  }
-  function getCityName() {
-    const sel = document.querySelector('[data-city-name],[data-cityname]');
-    if (sel) {
-      const v = sel.getAttribute('data-city-name') || sel.getAttribute('data-cityname');
-      if (v) return v;
-    }
-    for (const k of ['cityName', 'CITY_NAME', '__CITY_NAME__']) {
-      try { if (window[k]) return String(window[k]); } catch (e) { /* 忽略 */ }
-    }
-    return '上海';
-  }
-  // 经纪人 UC ID：火石用它标识分享人
-  function getAgentUcid() {
-    for (const k of ['userid', 'userId', 'UCID', 'ucid', '__USERID__']) {
-      try { if (window[k]) return String(window[k]); } catch (e) { /* 忽略 */ }
-    }
-    const m = document.cookie.match(/(?:userid|ucid|user_id)=([^;]+)/);
-    return m ? m[1] : '';
-  }
   // 跨域请求：flint.lianjia.com 与列表页不同域，用 GM_xmlhttpRequest 走用户脚本通道
-  function gmRequest(method, url, bodyObj) {
+  function gmGet(url) {
     return new Promise((resolve, reject) => {
       if (typeof GM_xmlhttpRequest !== 'function') {
         reject(new Error('当前环境不支持跨域请求'));
         return;
       }
       GM_xmlhttpRequest({
-        method: method,
+        method: 'GET',
         url: url,
-        headers: { 'Content-Type': 'application/json' },
-        data: bodyObj ? JSON.stringify(bodyObj) : undefined,
         anonymous: false,
         onload: function (res) {
           let j = null;
@@ -3728,12 +1409,8 @@ var qrcode = function() {
           if (res.status >= 200 && res.status < 300) resolve(j);
           else reject(new Error((j && j.error_msg) || ('HTTP ' + res.status)));
         },
-        onerror: function (res) {
-          reject(new Error('网络请求失败：' + (res && res.status || 'error')));
-        },
-        ontimeout: function () {
-          reject(new Error('请求超时'));
-        },
+        onerror: function (res) { reject(new Error('网络请求失败：' + (res && res.status || 'error'))); },
+        ontimeout: function () { reject(new Error('请求超时')); },
         timeout: 20000,
       });
     });
@@ -3742,121 +1419,32 @@ var qrcode = function() {
   async function flintGet(path) {
     const url = FLINT_ORIGIN + path;
     try {
-      return await gmRequest('GET', url);
+      return await gmGet(url);
     } catch (e) {
-      // GM 不可用或跨域被拦时，尝试普通 fetch（部分环境允许）
       const r = await fetch(url, { credentials: 'include' });
       return await r.json();
     }
   }
-  // 列表页 DOM 里没有小区 ID 与房间数，用火石批量接口补齐：
-  // GET /flint/houselist?houseCodes=<逗号分隔> → 每套的 resblockId / roomCnt / frameImage
+  // 列表页 DOM 里没有小区 ID 与房间数，用火石批量接口一次补齐（供生成物料页 URL）
   async function enrichHouseMeta(codes) {
-    const map = {};
-    let j = null;
     try {
-      j = await flintGet('/flint/houselist?houseCodes=' + encodeURIComponent(codes.join(',')));
+      const j = await flintGet('/flint/houselist?houseCodes=' + encodeURIComponent(codes.join(',')));
+      const list = j && j.data;
+      if (Array.isArray(list)) {
+        for (const it of list) {
+          const info = STATE.checkedMap.get(String(it && it.houseCode || ''));
+          if (!info) continue;
+          if (it.resblockId != null) info.communityId = String(it.resblockId);
+          if (it.roomCnt) info.rooms = it.roomCnt;
+          if (it.resblockName && !info.community) info.community = it.resblockName;
+        }
+      }
     } catch (e) {
       toast('获取房源小区信息失败：' + (e && e.message || e));
     }
-    const list = j && j.data;
-    if (Array.isArray(list)) {
-      for (const it of list) {
-        if (!it || !it.houseCode) continue;
-        map[String(it.houseCode)] = {
-          resblockId: it.resblockId != null ? String(it.resblockId) : '',
-          resblockName: it.resblockName || '',
-          roomCnt: it.roomCnt || 0,
-          floorDesc: it.floorDesc || '',
-          floorTotal: it.floorTotal || 0,
-          frameImage: it.frameImage || '',
-          prospectsImage: [],
-          titleImage: '',
-          sellpoint: '',
-        };
-      }
-    }
-    // 逐套补实勘图/户型图/卖点（/flint/detail 单套查询）
-    await Promise.all(codes.map(async (code) => {
-      const meta = map[code];
-      if (!meta) return;
-      let d = null;
-      try {
-        const r = await flintGet('/flint/detail?houseData=' + code);
-        d = r && r.data && (Array.isArray(r.data) ? r.data[0] : r.data);
-      } catch (e) { /* 单套失败不影响整体 */ }
-      if (!d) return;
-      const prospects = Array.isArray(d.prospectsImage) ? d.prospectsImage : [];
-      meta.prospectsImage = prospects;
-      if (d.frameImage) meta.frameImage = d.frameImage;
-      meta.titleImage = d.titleImage || prospects[0] || meta.frameImage;
-      if (Array.isArray(d.comment) && d.comment[0]) meta.sellpoint = d.comment[0];
-    }));
-    // 回写到勾选缓存
-    for (const code of codes) {
-      const info = STATE.checkedMap.get(code);
-      const meta = map[code];
-      if (!info || !meta) continue;
-      if (meta.resblockId) info.communityId = meta.resblockId;
-      if (meta.roomCnt) info.rooms = meta.roomCnt;
-      if (meta.frameImage) info.frameImg = meta.frameImage;
-      if (meta.titleImage) info.titleImg = meta.titleImage;
-      if (meta.prospectsImage && meta.prospectsImage.length) info.prospectsImage = meta.prospectsImage;
-      if (meta.sellpoint) info.sellpoint = meta.sellpoint;
-      if (meta.floorDesc) info.floorDesc = meta.floorDesc;
-      if (meta.floorTotal) info.floorTotal = meta.floorTotal;
-      if (meta.resblockName && !info.community) info.community = meta.resblockName;
-    }
-    return map;
   }
-  async function fetchReportCode(codes) {
-    // daikanList：每套房源的展示信息，服务端据此渲染报告卡片。
-    // 字段与火石前端 appendCheckedHouse 保持一致：
-    //   showImageList = 实勘图 prospectsImage（含封面），frameImage=户型图，titleImage=封面
-    const daikanList = {};
-    for (const code of codes) {
-      const info = STATE.checkedMap.get(code);
-      if (!info) continue;
-      const prospects = info.prospectsImage || [];
-      const frameImage = info.frameImg || info.coverImg || '';
-      const titleImage = info.titleImg || prospects[0] || frameImage;
-      daikanList[code] = {
-        textfee: info.textfee || '',
-        sellpoint: info.sellpoint || '',
-        resblockId: info.communityId || '',
-        showImageList: prospects.slice(),
-        frameImage: frameImage,
-        titleImage: titleImage,
-      };
-    }
-    const payload = {
-      baseInfo: {
-        cityId: getCityId(),
-        cityName: getCityName(),
-        shareTime: new Date().toLocaleString('zh-CN', { hour12: false }),
-        agentUcid: getAgentUcid(),
-      },
-      houseIdsOrder: codes.join(',').split(','),
-      daikanList: daikanList,
-      resblockList: {},
-      checkTabs: ['deal', 'service', 'jiazhuang'],
-      dealCountDesc: '',
-      dealPrice: '',
-      isHideDealInfo: false,
-      communitiesInfo: {},
-    };
-    const j = await gmRequest('POST', FLINT_ORIGIN + '/flint/appparams', payload);
-    const code = j && j.data;
-    if (!code) throw new Error((j && j.error_msg) || '生成带看报告批次失败');
-    return code;
-  }
-  function buildReportUrl(reportCode) {
-    return REPORT_HOST + '/app/daikanreport?daikanReport=' + reportCode;
-  }
-  // 展示二维码弹窗。qr 可以是：
-  //   - base64 data URI 字符串（来自火石官方「分享至手机」弹窗）
-  //   - HTMLCanvasElement（旧版自绘）
-  function showQrModal(qr, title, url, flintUrl) {
+  // 展示二维码弹窗（官方生成的 base64 PNG）
+  function showQrModal(img, title, flintUrl) {
     const old = document.getElementById('lbs-qr-modal');
     if (old) old.remove();
     const mask = document.createElement('div');
@@ -3877,18 +1465,10 @@ var qrcode = function() {
     t.style.cssText = 'font-size:16px;color:#303133';
     box.appendChild(t);
 
-    const isImg = typeof qr === 'string';
-    let imgEl = null, canvasEl = null;
-    if (isImg) {
-      imgEl = document.createElement('img');
-      imgEl.src = qr;
-      imgEl.style.cssText = 'width:260px;height:260px;border:1px solid #ebeef5;border-radius:8px;display:block';
-      box.appendChild(imgEl);
-    } else {
-      canvasEl = qr;
-      canvasEl.style.cssText = 'border:1px solid #ebeef5;border-radius:8px';
-      box.appendChild(canvasEl);
-    }
+    const imgEl = document.createElement('img');
+    imgEl.src = img;
+    imgEl.style.cssText = 'width:260px;height:260px;border:1px solid #ebeef5;border-radius:8px;display:block';
+    box.appendChild(imgEl);
 
     const hint = document.createElement('div');
     hint.textContent = '使用 Link APP「扫一扫」识别，即可打开多套房源的带看报告并自行分享';
@@ -3899,7 +1479,6 @@ var qrcode = function() {
     hint2.style.cssText = 'font-size:12px;color:#909399';
     box.appendChild(hint2);
     if (flintUrl) {
-      // 展示火石物料页链接，便于核对逗号等参数格式
       const linkBox = document.createElement('div');
       linkBox.style.cssText = 'max-width:520px;word-break:break-all;font-size:11px;color:#909399;background:#fafbfc;border:1px dashed #dcdfe6;border-radius:6px;padding:8px 10px;text-align:left';
       linkBox.textContent = '火石物料页：' + flintUrl;
@@ -3914,54 +1493,28 @@ var qrcode = function() {
       b.addEventListener('click', fn);
       return b;
     };
-    if (url) {
-      const copyBtn = mkB('复制链接', '#409eff', () => {
-        const done = () => toast('链接已复制');
-        if (typeof GM_setClipboard === 'function') { GM_setClipboard(url, 'text'); done(); }
-        else navigator.clipboard.writeText(url).then(done, () => toast('复制失败，请手动复制'));
-      });
-      foot.appendChild(copyBtn);
-    }
     foot.appendChild(mkB('下载二维码', '#67c23a', () => {
       const name = '批量分享码_' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '.png';
-      const dl = (blob) => {
-        if (!blob) { toast('导出失败'); return; }
-        const u = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = u;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(u), 4000);
-      };
-      if (isImg) {
-        // 官方二维码已是 PNG，直接另存
-        const a = document.createElement('a');
-        a.href = qr;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      } else {
-        canvasEl.toBlob(dl, 'image/png');
-      }
+      const a = document.createElement('a');
+      a.href = img;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
     }));
     if (flintUrl) {
       foot.appendChild(mkB('打开火石物料页', '#e6a23c', () => {
         window.open(flintUrl, '_blank', 'noopener');
       }));
     }
-    foot.appendChild(mkB('清除已选', '#f56c6c', () => {
-      clearChecked();
-      mask.remove();
-    }));
+    foot.appendChild(mkB('清除已选', '#f56c6c', () => { clearChecked(); mask.remove(); }));
     foot.appendChild(mkB('关闭', '#909399', () => mask.remove()));
     box.appendChild(foot);
     mask.appendChild(box);
     mask.addEventListener('click', e => { if (e.target === mask) mask.remove(); });
     document.body.appendChild(mask);
   }
+
   // 火石物料页直达链接（houseData + communityIds + roomIds），作为跨域失败时的兜底
   // 注意：communityIds 不能为空，否则火石返回「接口请求错误」
   function buildFlintPageUrl(codes) {
@@ -4008,7 +1561,7 @@ var qrcode = function() {
       const flintUrl = buildFlintPageUrl(codes);
       toast('正在火石生成批量分享码…');
       const res = await HOST.fetchOfficialQr(flintUrl, 90000);
-      showQrModal(res.img, '批量分享码（' + codes.length + ' 套）', res.url || '', flintUrl);
+      showQrModal(res.img, '批量分享码（' + codes.length + ' 套）', flintUrl);
       // 生成后保留勾选：用户可能还要接着导出表格或重新生成，
       // 需要重新开始时手动点「清空已选」即可。
       toast('已生成，Link 扫码即可分享');
