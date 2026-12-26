@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        IM聊聊
 // @namespace    https://house.link.lianjia.com/
-// @version      2.3.5
+// @version      2.4.0
 // @description  在维护人名字后加【去IM聊聊】按钮，点击直接打开 IM 聊天窗口并填入维护人工号；IM 窗口内浮窗展示精简房源文案，可一键带入聊天输入框或放弃。
 // @author       有你真好
 // @match        https://house.link.lianjia.com/housedel/view*
@@ -452,6 +452,7 @@
       '#im-card-panel .im-card-tip.ok{color:#009957}',
       '#im-card-panel .im-card-tip.err{color:#d4380d}'
     ].join(''));
+
     runChatMode();
   }
 
@@ -489,14 +490,27 @@
   // 价格：xxx万    面积：xx㎡
   // 我想和你咨询下这套房：
   // 同一行的两个参数之间固定 4 个空格
+  function cardLinkUrl(code) {
+    return 'lianjiaim://ershou/housedetail?house_id=' + encodeURIComponent(code);
+  }
+
+  // 文案（纯文本）：
+  // 楼盘名    房源链接：
+  // lianjiaim://ershou/housedetail?house_id=xxx
+  // 价格：xxx万    面积：xx㎡
+  // 我想和你咨询下这套房：
   function buildCardText(card) {
     var lines = [];
-    var l1 = [card.houseName, card.houseCode ? '房源编号：' + card.houseCode : '']
-      .filter(Boolean).join('    ');
-    if (l1) lines.push(l1);
-    var l2 = [card.price ? '价格：' + formatPrice(card.price) : '', card.area ? '面积：' + card.area + '㎡' : '']
-      .filter(Boolean).join('    ');
-    if (l2) lines.push(l2);
+    var url = card.houseCode ? cardLinkUrl(card.houseCode) : '';
+    var l1 = [];
+    if (card.houseName) l1.push(card.houseName);
+    if (url) l1.push('房源链接：');
+    if (l1.length) lines.push(l1.join('    '));
+    if (url) lines.push(url);
+    var l2 = [];
+    if (card.price) l2.push('价格：' + formatPrice(card.price));
+    if (card.area) l2.push('面积：' + card.area + '㎡');
+    if (l2.length) lines.push(l2.join('    '));
     if (lines.length) lines.push('我想和你咨询下这套房：');
     return lines.join('\n');
   }
@@ -775,7 +789,7 @@
     return best;
   }
 
-  function fillMessageInput(el, text) {
+  function fillMessageInput(el, text, html) {
     if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
       fill(el, text);
       return true;
@@ -788,7 +802,11 @@
         var sel = window.getSelection();
         sel.removeAllRanges();
         sel.addRange(range);
-        var ok = document.execCommand('insertText', false, text);
+        var ok = false;
+        if (html) {
+          try { ok = document.execCommand('insertHTML', false, html); } catch (e) {}
+        }
+        if (!ok) ok = document.execCommand('insertText', false, text);
         if (!ok) el.textContent = text;
       } catch (e) {
         el.textContent = text;
