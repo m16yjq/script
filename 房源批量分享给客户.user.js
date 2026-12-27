@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         房源批量分享给客户
-// @version      9.7.0
+// @version      9.7.2
 // @description  房源列表页 / 地图找房页勾选多套后（地图页支持无链接卡片，多路探测）：在火石物料页内模拟点击「分享至手机」，取回官方生成的批量分享二维码（Link APP 扫码即分享多套房源，含实勘图）；另可勾选房源一键导出对比表（Excel，含户型图）；批量加关注/取消关注直连真实接口 4 并发，已关注跳过并记录状态到 localStorage
 // @author       有你真好
 // @match        https://house.link.lianjia.com/search/sale/*
@@ -17,6 +17,101 @@
 
 (function () {
   'use strict';
+
+  /* ---- 统一元信息与内置 MD 使用说明 ---- */
+  const SCRIPT_VERSION = '9.7.2';
+  const SCRIPT_AUTHOR = '有你真好';
+  const SCRIPT_UPDATED = '2026年12月27日 16:20';
+  const metaLine = () => `v${SCRIPT_VERSION} · 作者：${SCRIPT_AUTHOR} · 更新于 ${SCRIPT_UPDATED}`;
+  const USAGE_MD = [
+    '# 房源批量分享给客户 · 使用说明',
+    '%META%',
+    '',
+    '## 功能一览',
+    '- **批量分享码**：在房源列表页或地图找房页勾选多套后，打开火石物料页模拟点击「分享至手机」，取回官方生成的批量分享二维码，Link APP 扫码即可把多套房源（含实勘图）发给客户。',
+    '- **导出对比表**：把勾选房源一键导出 Excel 对比表（含户型图）。',
+    '- **批量关注**：直连真实接口 4 并发，自动跳过已关注并记录状态到本地；支持「取消刚才的关注」。',
+    '- **悬停工具栏**：右下角蓝色圆球显示已选套数，划过展开面板，圆球可拖动且位置会被记住。',
+    '',
+    '## 快速开始',
+    '1. 在房源列表页 / 地图找房页勾选要分享的房源（地图页无链接卡片也能识别）。',
+    '2. 鼠标划到右下角「批量分享」圆球，点「生成批量分享码」。',
+    '3. 用 Link APP 扫官方二维码发给客户；需要留档时点「导出对比表」。',
+    '',
+    '## 注意事项',
+    '- 生成分享码依赖登录与火石物料页，请保持登录状态并允许弹窗。',
+    '- 关注/取消关注会真实改动账号数据；「清空已选」只清勾选，不影响已关注状态。',
+    '',
+    '## 作者与版本',
+    '- 作者：有你真好；标题后固定显示版本号、作者与脚本生成时的更新时间。'
+  ].join('\n');
+  const uEsc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+  const uInline = (s) => uEsc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  function renderUsageMD(md) {
+    return String(md || '').split(/\r?\n/).map((line) => {
+      if (!line.trim()) return '';
+      const h = line.match(/^(#{1,3})\s+(.*)$/);
+      if (h) return `<h${h[1].length}>${uInline(h[2])}</h${h[1].length}>`;
+      const li = line.match(/^\s*[-*]\s+(.*)$/);
+      if (li) return `<div class="u-li">• ${uInline(li[1])}</div>`;
+      const num = line.match(/^\s*(\d+)\.\s+(.*)$/);
+      if (num) return `<div class="u-li">${num[1]}. ${uInline(num[2])}</div>`;
+      return `<p>${uInline(line)}</p>`;
+    }).join('');
+  }
+  let uBox = null, uTimer = null, uPinned = false;
+  function hideUsage() {
+    uPinned = false;
+    if (uBox) uBox.style.display = 'none';
+  }
+  function showUsage(pin) {
+    if (uTimer) { clearTimeout(uTimer); uTimer = null; }
+    if (pin === true) {
+      if (uPinned) { hideUsage(); return; }
+      uPinned = true;
+    }
+    if (!uBox) {
+      const st = document.createElement('style');
+      st.textContent = [
+        '#lbs-usage-box{position:fixed;right:24px;bottom:24px;z-index:100000;width:min(460px,calc(100vw - 32px));max-height:76vh;overflow:auto;',
+        ' background:#fff;color:#1f2937;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 18px 48px rgba(15,23,42,.22);',
+        ' font:13px/1.65 -apple-system,"Microsoft YaHei",sans-serif;display:none}',
+        '#lbs-usage-box .u-hd{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;',
+        ' padding:10px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0}',
+        '#lbs-usage-box .u-hd b{font-size:14px;color:#14263f}',
+        '#lbs-usage-box .u-close{border:1px solid #e2e8f0;background:#fff;color:#475569;border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}',
+        '#lbs-usage-box .u-bd{padding:14px 16px}',
+        '#lbs-usage-box h1{font-size:16px;margin:0 0 4px;color:#14263f}',
+        '#lbs-usage-box h2{font-size:13px;margin:14px 0 6px;color:#1d4ed8;border-bottom:1px dashed #dbe3ec;padding-bottom:4px}',
+        '#lbs-usage-box p{margin:6px 0;font-size:12px;color:#475569}',
+        '#lbs-usage-box .u-li{margin:4px 0;font-size:12.5px;color:#334155}',
+        '#lbs-usage-box code{background:#f1f5f9;color:#1d4ed8;padding:1px 5px;border-radius:4px;font:12px Consolas,monospace}',
+        '#lbs-usage-box b{color:#14263f}',
+        '#lbs-toolbar .lbs-head{flex-wrap:wrap;row-gap:4px}',
+        '#lbs-toolbar .lbs-meta{font-size:10px;color:#909399;font-weight:400;flex-basis:100%;white-space:nowrap}',
+        '#lbs-toolbar .lbs-usage-btn{border:1px solid #d6e6fb;background:#f5f8fc;color:#1f6fd6;border-radius:6px;',
+        ' padding:2px 8px;font-size:11px;cursor:pointer;margin-left:auto;font-weight:600;line-height:1.5}'
+      ].join('');
+      document.head.appendChild(st);
+      uBox = document.createElement('div');
+      uBox.id = 'lbs-usage-box';
+      uBox.innerHTML = '<div class="u-hd"><b>使用说明</b><button type="button" class="u-close">关闭</button></div><div class="u-bd"></div>';
+      document.body.appendChild(uBox);
+      uBox.addEventListener('mouseenter', () => { if (uTimer) clearTimeout(uTimer); });
+      uBox.addEventListener('mouseleave', () => { if (!uPinned) uTimer = setTimeout(hideUsage, 180); });
+      uBox.querySelector('.u-close').addEventListener('click', hideUsage);
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideUsage(); });
+    }
+    uBox.querySelector('.u-bd').innerHTML = renderUsageMD(USAGE_MD.replace('%META%', metaLine()));
+    uBox.style.display = 'block';
+  }
+  function bindUsageBtn(btn) {
+    btn.addEventListener('mouseenter', () => showUsage(false));
+    btn.addEventListener('mouseleave', () => { if (!uPinned) uTimer = setTimeout(hideUsage, 180); });
+    btn.addEventListener('click', (e) => { e.stopPropagation(); showUsage(true); });
+  }
 
   // ---------- 状态与常量 ----------
   const STATE = { busy: false, checkedMap: new Map() };
@@ -1221,7 +1316,7 @@
       '#lbs-toolbar .lbs-panel{',
       '  background:#fff;border:1px solid #ebeef5;border-radius:12px;',
       '  box-shadow:0 10px 32px rgba(31,45,61,.16);padding:10px;',
-      '  width:226px;box-sizing:border-box;display:none;flex-direction:column;gap:2px;',
+      '  width:276px;box-sizing:border-box;display:none;flex-direction:column;gap:2px;',
       '  position:absolute;cursor:default;overflow:hidden',
       '}',
       '#lbs-toolbar .lbs-head{',
@@ -1287,7 +1382,11 @@
     bar.className = 'lbs-panel';
     const head = document.createElement('div');
     head.className = 'lbs-head';
-    head.innerHTML = '<span class="lbs-head-title">房源工具</span><span id="lbs-count" class="lbs-count">已选 0 套</span>';
+    head.innerHTML = '<span class="lbs-head-title">房源工具</span>'
+      + '<button type="button" class="lbs-usage-btn" title="悬停查看、点击固定">使用说明</button>'
+      + '<span id="lbs-count" class="lbs-count">已选 0 套</span>'
+      + '<span class="lbs-meta">' + uEsc(metaLine()) + '</span>';
+    bindUsageBtn(head.querySelector('.lbs-usage-btn'));
     bar.appendChild(head);
 
     const mkBtn = (icon, text, sub, cls, onClick) => {

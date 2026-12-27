@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         房源批量分享给同事
 // @namespace    https://moma.ke.com/
-// @version      2.17.0
+// @version      2.17.2
 // @description  在房源详情页点开右侧「IM 分享」Tab 后，用内置同事名单按分行分组批量勾选并转发房源卡片，逐个核对投递结果。
 // @author       有你真好
 // @match        https://house.link.lianjia.com/housedel/view*
@@ -21,6 +21,116 @@
   window.__LJ_HOUSE_SHARE_INSTALLED__ = true;
 
   // 与技能一致：schemeUrl 城市段，默认 sh
+  /* ---- 统一元信息与内置 MD 使用说明 ---- */
+  var SCRIPT_VERSION = '2.17.2';
+  var SCRIPT_AUTHOR = '有你真好';
+  var SCRIPT_UPDATED = '2026年12月27日 16:20';
+  var ROSTER_UPDATED = '2026年12月26日';
+  function metaLine() {
+    return 'v' + SCRIPT_VERSION + ' · 作者：' + SCRIPT_AUTHOR + ' · 更新于 ' + SCRIPT_UPDATED;
+  }
+  function rosterDateLine() {
+    var custom = '';
+    try { custom = localStorage.getItem('lj_house_share_roster_v1') || ''; } catch (e) {}
+    return custom.trim()
+      ? '同事名单：本地自定义（内置名单更新于 ' + ROSTER_UPDATED + '）'
+      : '同事名单：' + ROSTER_UPDATED + '更新（内置 1392 组 / 18520 人）';
+  }
+  var USAGE_MD = [
+    '# 房源批量分享给同事 · 使用说明',
+    '%META%',
+    '',
+    '## 功能一览',
+    '- **按名单批量转发**：在房源详情页点开右侧「IM 分享」Tab 后，按分行分组、分线（全部 / 仅二手 / 仅租赁）勾选同事，逐个转发房源卡片并核对投递结果。',
+    '- **内置同事名单**：1392 个分组 / 18520 人，数据源为贝壳 UC 组织人员（上海链家二手房事业部，2026年12月26日 在职），面板顶部显示名单更新日期。',
+    '- **名单可自定义**：点「显示名单」可查看与修改，支持导入 / 导出 / 保存名单文件，改动存浏览器本地，不上传服务器。',
+    '- **结果留档**：导出 Excel 投递结果，按分行名 + 日期命名，成功与失败逐条可查。',
+    '',
+    '## 快速开始',
+    '1. 打开房源详情页，点开右侧「IM 分享」Tab，点右下角绿色圆球展开面板。',
+    '2. 选分线，输入分行名后从候选中选中，加入待发列表。',
+    '3. 核对人数后点发送并确认，等待逐个投递完成，查看日志并导出结果。',
+    '',
+    '## 注意事项',
+    '- 发送后不可撤回，请先核对分线、分行与人数（单次上限 100 人）。',
+    '- 如已保存过本地自定义名单，面板会提示以本地名单为准。',
+    '',
+    '## 作者与版本',
+    '- 作者：有你真好；标题后固定显示版本号、作者与脚本生成时的更新时间。'
+  ].join('\n');
+  function uEsc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+  function uInline(s) {
+    return uEsc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  }
+  function renderUsageMD(md) {
+    return String(md || '').split(/\r?\n/).map(function (line) {
+      if (!line.trim()) return '';
+      var h = line.match(/^(#{1,3})\s+(.*)$/);
+      if (h) return '<h' + h[1].length + '>' + uInline(h[2]) + '</h' + h[1].length + '>';
+      var li = line.match(/^\s*[-*]\s+(.*)$/);
+      if (li) return '<div class="u-li">• ' + uInline(li[1]) + '</div>';
+      var num = line.match(/^\s*(\d+)\.\s+(.*)$/);
+      if (num) return '<div class="u-li">' + num[1] + '. ' + uInline(num[2]) + '</div>';
+      return '<p>' + uInline(line) + '</p>';
+    }).join('');
+  }
+  var uBox = null, uTimer = null, uPinned = false;
+  function hideUsage() {
+    uPinned = false;
+    if (uBox) uBox.style.display = 'none';
+  }
+  function showUsage(pin) {
+    if (uTimer) { clearTimeout(uTimer); uTimer = null; }
+    if (pin === true) {
+      if (uPinned) { hideUsage(); return; }
+      uPinned = true;
+    }
+    if (!uBox) {
+      var st = document.createElement('style');
+      st.textContent = [
+        '#ljhs-usage-box{position:fixed;right:24px;bottom:24px;z-index:2147483647;width:min(460px,calc(100vw - 32px));max-height:76vh;overflow:auto;',
+        ' background:#fff;color:#1f2937;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 18px 48px rgba(15,23,42,.22);',
+        ' font:13px/1.65 -apple-system,"Microsoft YaHei",sans-serif;display:none}',
+        '#ljhs-usage-box .u-hd{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;',
+        ' padding:10px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0}',
+        '#ljhs-usage-box .u-hd b{font-size:14px;color:#14263f}',
+        '#ljhs-usage-box .u-close{border:1px solid #e2e8f0;background:#fff;color:#475569;border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}',
+        '#ljhs-usage-box .u-bd{padding:14px 16px}',
+        '#ljhs-usage-box h1{font-size:16px;margin:0 0 4px;color:#14263f}',
+        '#ljhs-usage-box h2{font-size:13px;margin:14px 0 6px;color:#1d4ed8;border-bottom:1px dashed #dbe3ec;padding-bottom:4px}',
+        '#ljhs-usage-box p{margin:6px 0;font-size:12px;color:#475569}',
+        '#ljhs-usage-box .u-li{margin:4px 0;font-size:12.5px;color:#334155}',
+        '#ljhs-usage-box code{background:#f1f5f9;color:#1d4ed8;padding:1px 5px;border-radius:4px;font:12px Consolas,monospace}',
+        '#ljhs-usage-box b{color:#14263f}',
+        '#ljhs-panel .hd{flex-wrap:wrap;row-gap:4px}',
+        '#ljhs-panel .hd .ljhs-meta{font-size:10.5px;font-weight:400;color:#8a94a6;flex-basis:100%;white-space:nowrap}',
+        '#ljhs-panel .hd .ljhs-roster-date{font-size:10.5px;font-weight:400;color:#00925a;flex-basis:100%;white-space:nowrap;margin-top:-4px}',
+        '#ljhs-panel .hd .ljhs-usage-btn{border:1px solid #bfe5d4;background:#f2faf6;color:#008a52;border-radius:6px;',
+        ' padding:2px 8px;font-size:11px;cursor:pointer;margin-left:auto;font-weight:500;line-height:1.5}'
+      ].join('');
+      document.head.appendChild(st);
+      uBox = document.createElement('div');
+      uBox.id = 'ljhs-usage-box';
+      uBox.innerHTML = '<div class="u-hd"><b>使用说明</b><button type="button" class="u-close">关闭</button></div><div class="u-bd"></div>';
+      document.body.appendChild(uBox);
+      uBox.addEventListener('mouseenter', function () { if (uTimer) clearTimeout(uTimer); });
+      uBox.addEventListener('mouseleave', function () { if (!uPinned) uTimer = setTimeout(hideUsage, 180); });
+      uBox.querySelector('.u-close').addEventListener('click', hideUsage);
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hideUsage(); });
+    }
+    uBox.querySelector('.u-bd').innerHTML = renderUsageMD(USAGE_MD.replace('%META%', metaLine()));
+    uBox.style.display = 'block';
+  }
+  function bindUsageBtn(btn) {
+    btn.addEventListener('mouseenter', function () { showUsage(false); });
+    btn.addEventListener('mouseleave', function () { if (!uPinned) uTimer = setTimeout(hideUsage, 180); });
+    btn.addEventListener('click', function (e) { e.stopPropagation(); showUsage(true); });
+  }
+
   var CITY = 'sh';
   var LIMIT = 100;
   var LS_KEY = 'lj_house_share_cfg_v1';
@@ -2058,9 +2168,16 @@
     var p = document.getElementById('ljhs-panel');
     var cfg = loadCfg();
     p.innerHTML = '';
+    var usageBtn = el('button', {
+      type: 'button', class: 'ljhs-usage-btn', text: '使用说明', title: '悬停查看、点击固定'
+    });
+    bindUsageBtn(usageBtn);
     p.appendChild(el('div', { class: 'hd' }, [
       el('span', { text: '房源批量分享 · 按名单发给同事' }),
-      el('span', { class: 'x', text: '✕', onclick: function () { p.classList.remove('on'); } })
+      usageBtn,
+      el('span', { class: 'x', text: '✕', onclick: function () { p.classList.remove('on'); } }),
+      el('span', { class: 'ljhs-meta', text: metaLine() }),
+      el('span', { class: 'ljhs-roster-date', text: rosterDateLine() })
     ]));
 
     var bd = el('div', { class: 'bd' });

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         贝壳客源捞回与推公解除
 // @namespace    https://ke.link.lianjia.com/
-// @version      1.9.1
+// @version      1.9.3
 // @description  批量把「即将自动推公/即将逾期/即将掉落」的私客捞回（标记无效→共享池转委托），并解除已被推公的合作。扫描核对后直接执行，跑完导出单文件 HTML 看板。执行顺序为先解除系统推公的合作（流程二、三），再捞回掉池客户（流程一）。
 // @author       有你真好
 // @match        https://ke.link.lianjia.com/customer-infrastructure/customer/page/*
@@ -32,6 +32,108 @@
   // 同一页面重复注入保护（ScriptCat 重装/热更新时可能出现）
   if (window.__LAOKE_CAT__) return;
   window.__LAOKE_CAT__ = true;
+
+  /* ---- 统一元信息与内置 MD 使用说明 ---- */
+  var SCRIPT_VERSION = '1.9.3';
+  var SCRIPT_AUTHOR = '有你真好';
+  var SCRIPT_UPDATED = '2026年12月27日 16:20';
+  function metaLine() {
+    return 'v' + SCRIPT_VERSION + ' · 作者：' + SCRIPT_AUTHOR + ' · 更新于 ' + SCRIPT_UPDATED;
+  }
+  var USAGE_MD = [
+    '# 客源捞回与推公解除 · 使用说明',
+    '%META%',
+    '',
+    '## 功能一览',
+    '- **三个流程**：流程一捞回掉池私客（标记无效→共享池转委托）；流程二解除已被推公的合作；流程三解除私客池推公。执行顺序为先二、三，再一。',
+    '- **先扫描后执行**：先核对各流程命中人数，点执行前还会弹窗确认一次；执行会真实改动客源，不可撤销。',
+    '- **结果看板**：跑完导出单文件 HTML 看板，含各流程成功率、失败原因分布与逐条明细，可离线查看。',
+    '- **数据安全**：只调用同源白名单接口，不向第三方发送数据；结果表在浏览器本地生成与下载。',
+    '',
+    '## 快速开始',
+    '1. 在已登录的贝壳客源页面打开，右下角轻点「捞客」悬浮球展开面板（按住可拖动换位置）。',
+    '2. 点「① 开始扫描」，核对三个流程的命中人数。',
+    '3. 点「② 按扫描结果执行」并再次确认；单条失败不影响其余客户。',
+    '4. 点「导出看板 HTML」保存结果。',
+    '',
+    '## 注意事项',
+    '- 执行不可撤销，务必先核对扫描结果；运行期间不要关闭页面。',
+    '- 面板下方日志会实时显示每一步与失败原因。',
+    '',
+    '## 作者与版本',
+    '- 作者：有你真好；标题后固定显示版本号、作者与脚本生成时的更新时间。'
+  ].join('\n');
+  function uEsc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+  function uInline(s) {
+    return uEsc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  }
+  function renderUsageMD(md) {
+    return String(md || '').split(/\r?\n/).map(function (line) {
+      if (!line.trim()) return '';
+      var h = line.match(/^(#{1,3})\s+(.*)$/);
+      if (h) return '<h' + h[1].length + '>' + uInline(h[2]) + '</h' + h[1].length + '>';
+      var li = line.match(/^\s*[-*]\s+(.*)$/);
+      if (li) return '<div class="u-li">• ' + uInline(li[1]) + '</div>';
+      var num = line.match(/^\s*(\d+)\.\s+(.*)$/);
+      if (num) return '<div class="u-li">' + num[1] + '. ' + uInline(num[2]) + '</div>';
+      return '<p>' + uInline(line) + '</p>';
+    }).join('');
+  }
+  var uBox = null, uTimer = null, uPinned = false;
+  function hideUsage() {
+    uPinned = false;
+    if (uBox) uBox.style.display = 'none';
+  }
+  function showUsage(pin) {
+    if (uTimer) { clearTimeout(uTimer); uTimer = null; }
+    if (pin === true) {
+      if (uPinned) { hideUsage(); return; }
+      uPinned = true;
+    }
+    if (!uBox) {
+      var st = document.createElement('style');
+      st.textContent = [
+        '#lk-usage-box{position:fixed;right:24px;bottom:24px;z-index:2147483647;width:min(460px,calc(100vw - 32px));max-height:76vh;overflow:auto;',
+        ' background:#fff;color:#1f2937;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 18px 48px rgba(15,23,42,.22);',
+        ' font:13px/1.65 -apple-system,"Microsoft YaHei",sans-serif;display:none}',
+        '#lk-usage-box .u-hd{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;',
+        ' padding:10px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0}',
+        '#lk-usage-box .u-hd b{font-size:14px;color:#14263f}',
+        '#lk-usage-box .u-close{border:1px solid #e2e8f0;background:#fff;color:#475569;border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}',
+        '#lk-usage-box .u-bd{padding:14px 16px}',
+        '#lk-usage-box h1{font-size:16px;margin:0 0 4px;color:#14263f}',
+        '#lk-usage-box h2{font-size:13px;margin:14px 0 6px;color:#1d4ed8;border-bottom:1px dashed #dbe3ec;padding-bottom:4px}',
+        '#lk-usage-box p{margin:6px 0;font-size:12px;color:#475569}',
+        '#lk-usage-box .u-li{margin:4px 0;font-size:12.5px;color:#334155}',
+        '#lk-usage-box code{background:#f1f5f9;color:#1d4ed8;padding:1px 5px;border-radius:4px;font:12px Consolas,monospace}',
+        '#lk-usage-box b{color:#14263f}',
+        '#lk-cat .lk-hd{flex-wrap:wrap;row-gap:4px}',
+        '#lk-cat .lk-meta{font-size:10.5px;font-weight:400;color:#8a94a6;white-space:nowrap;flex-basis:100%;margin-top:-2px}',
+        '#lk-cat .lk-usage-btn{border:1px solid #d0d5dc;background:#fff;color:#3370ff;border-radius:5px;padding:2px 8px;',
+        ' font-size:11px;cursor:pointer;margin-left:auto;margin-right:8px;font-weight:400;height:auto;line-height:1.5}'
+      ].join('');
+      document.head.appendChild(st);
+      uBox = document.createElement('div');
+      uBox.id = 'lk-usage-box';
+      uBox.innerHTML = '<div class="u-hd"><b>使用说明</b><button type="button" class="u-close">关闭</button></div><div class="u-bd"></div>';
+      document.body.appendChild(uBox);
+      uBox.addEventListener('mouseenter', function () { if (uTimer) clearTimeout(uTimer); });
+      uBox.addEventListener('mouseleave', function () { if (!uPinned) uTimer = setTimeout(hideUsage, 180); });
+      uBox.querySelector('.u-close').addEventListener('click', hideUsage);
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hideUsage(); });
+    }
+    uBox.querySelector('.u-bd').innerHTML = renderUsageMD(USAGE_MD.replace('%META%', metaLine()));
+    uBox.style.display = 'block';
+  }
+  function bindUsageBtn(btn) {
+    btn.addEventListener('mouseenter', function () { showUsage(false); });
+    btn.addEventListener('mouseleave', function () { if (!uPinned) uTimer = setTimeout(hideUsage, 180); });
+    btn.addEventListener('click', function (e) { e.stopPropagation(); showUsage(true); });
+  }
 
   var P = {};
   var RUNNING = false;
@@ -641,6 +743,12 @@
 
     var hd = h('div', 'lk-hd');
     hd.appendChild(h('span', '', '客源捞回与推公解除'));
+    var usageBtn = h('button', 'lk-usage-btn', '使用说明');
+    usageBtn.type = 'button';
+    usageBtn.title = '悬停查看、点击固定';
+    bindUsageBtn(usageBtn);
+    hd.appendChild(usageBtn);
+    hd.appendChild(h('span', 'lk-meta', metaLine()));
     var x = h('span', 'lk-x', '×');
     x.onclick = function () { box.style.display = 'none'; fab.style.display = 'inline-flex'; };
     hd.appendChild(x);
@@ -1168,7 +1276,7 @@
       '<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
       '<title>客源捞回与推公解除 · 结果看板 ' + esc(stampText(now)) + '</title>\n' +
       '<style>' + BOARD_CSS + '</style>\n</head>\n<body>\n' +
-      '<header><div class="hd"><h1>客源捞回与推公解除 · 结果看板</h1>' +
+      '<header><div class="hd"><h1>客源捞回与推公解除 · 结果看板<span class="board-meta">' + esc(metaLine()) + '</span></h1>' +
       '<div class="meta">生成时间 ' + esc(stampText(now)) + '　·　' +
       '<span class="pill live">已执行真实操作</span>' +
       '</div></div></header>\n' +
@@ -1206,6 +1314,7 @@
     'header{background:#fff;border-bottom:1px solid #e5e6eb;padding:18px 24px}',
     '.hd{max-width:1180px;margin:0 auto;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:flex-end}',
     'h1{margin:0;font-size:20px;font-weight:600}',
+    '.board-meta{margin-left:10px;font-size:12px;font-weight:400;color:#646a73}',
     '.meta{color:#646a73;font-size:13px}',
     '.pill{display:inline-block;padding:2px 10px;border-radius:10px;font-size:12px}',
     '.pill.dry{background:#fff7e8;color:#d25f00}.pill.live{background:#fde2e2;color:#c4302b}',

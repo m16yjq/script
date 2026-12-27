@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         重客检测
 // @namespace    ke.coop.scan
-// @version      5.4.0
+// @version      5.4.2
 // @description  按分行+业务线（二手/租赁）扫描本人客源池，逐一用工号搜索合作人，找出「当前不可作为合作人」「无法与社区维护经理发起合作」等标识的同事，结果可导出 Excel / HTML 看板
 // @match        https://ke.link.lianjia.com/*
 // @match        https://*.ke.com/customer-infrastructure/*
@@ -32,7 +32,105 @@
 (function () {
   'use strict';
 
-/* 内置同事名单：上海链家二手房事业部在职人员，分线版（1392 个分组 / 18520 人；分组=分行×业务线，二手/租赁）
+  /* ---- 统一元信息与内置 MD 使用说明 ---- */
+  const SCRIPT_VERSION = '5.4.2';
+  const SCRIPT_AUTHOR = '有你真好';
+  const SCRIPT_UPDATED = '2026年12月27日 16:20';
+  const ROSTER_UPDATED = '2026年12月26日';
+  const metaLine = () => `v${SCRIPT_VERSION} · 作者：${SCRIPT_AUTHOR} · 更新于 ${SCRIPT_UPDATED}`;
+  const rosterDateLine = () => `同事名单：${ROSTER_UPDATED}更新（内置 1392 组 / 18520 人）`;
+  const USAGE_MD = [
+    '# 重客检测 · 使用说明',
+    '%META%',
+    rosterDateLine(),
+    '',
+    '## 功能一览',
+    '- **重客扫描**：按分行 + 业务线（二手 / 租赁）扫描本人客源池，逐一用工号搜索合作人，找出「当前不可作为合作人」「无法与社区维护经理发起合作」等标识的同事。',
+    '- **内置同事名单**：上海链家二手房事业部在职人员分线版，1392 个分组 / 18520 人，全部内置在脚本里（压缩存储，运行时解压），无需导入文件、不会上传；面板顶部显示名单更新日期。',
+    '- **两种导出**：检测完成后可导出 Excel 与单文件 HTML 看板（含筛选、搜索、按客源分组），看板可离线查看。',
+    '',
+    '## 快速开始',
+    '1. 在已登录的贝壳客源页面打开，点右侧「重客」悬浮球展开面板。',
+    '2. 在「① 选择分行」输入分行名关键字，点候选项中的「二手 / 租赁」选中；可连续添加多个分行。',
+    '3. 「② 工号清单」随已选分行自动同步，也可手工修改；点「开始检测」。',
+    '4. 检测完成后导出 Excel 或 HTML 看板。',
+    '',
+    '## 注意事项',
+    '- 检测期间不要关闭页面；内置名单更新后需替换脚本内数据，面板顶部会标明当前名单是哪一天更新的。',
+    '',
+    '## 作者与版本',
+    '- 作者：有你真好；标题后固定显示版本号、作者与脚本生成时的更新时间。'
+  ].join('\n');
+  const uEsc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+  const uInline = (s) => uEsc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  function renderUsageMD(md) {
+    return String(md || '').split(/\r?\n/).map((line) => {
+      if (!line.trim()) return '';
+      const h = line.match(/^(#{1,3})\s+(.*)$/);
+      if (h) return `<h${h[1].length}>${uInline(h[2])}</h${h[1].length}>`;
+      const li = line.match(/^\s*[-*]\s+(.*)$/);
+      if (li) return `<div class="u-li">• ${uInline(li[1])}</div>`;
+      const num = line.match(/^\s*(\d+)\.\s+(.*)$/);
+      if (num) return `<div class="u-li">${num[1]}. ${uInline(num[2])}</div>`;
+      return `<p>${uInline(line)}</p>`;
+    }).join('');
+  }
+  let uBox = null, uTimer = null, uPinned = false;
+  function hideUsage() {
+    uPinned = false;
+    if (uBox) uBox.style.display = 'none';
+  }
+  function showUsage(pin) {
+    if (uTimer) { clearTimeout(uTimer); uTimer = null; }
+    if (pin === true) {
+      if (uPinned) { hideUsage(); return; }
+      uPinned = true;
+    }
+    if (!uBox) {
+      const st = document.createElement('style');
+      st.textContent = [
+        '#zk-usage-box{position:fixed;right:24px;bottom:24px;z-index:2147483647;width:min(460px,calc(100vw - 32px));max-height:76vh;overflow:auto;',
+        ' background:#fff;color:#1f2937;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 18px 48px rgba(15,23,42,.22);',
+        ' font:13px/1.65 -apple-system,"Microsoft YaHei",sans-serif;display:none}',
+        '#zk-usage-box .u-hd{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;',
+        ' padding:10px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0}',
+        '#zk-usage-box .u-hd b{font-size:14px;color:#14263f}',
+        '#zk-usage-box .u-close{border:1px solid #e2e8f0;background:#fff;color:#475569;border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}',
+        '#zk-usage-box .u-bd{padding:14px 16px}',
+        '#zk-usage-box h1{font-size:16px;margin:0 0 4px;color:#14263f}',
+        '#zk-usage-box h2{font-size:13px;margin:14px 0 6px;color:#d97745;border-bottom:1px dashed #f0ded1;padding-bottom:4px}',
+        '#zk-usage-box p{margin:6px 0;font-size:12px;color:#475569}',
+        '#zk-usage-box .u-li{margin:4px 0;font-size:12.5px;color:#334155}',
+        '#zk-usage-box code{background:#fff4ec;color:#d97745;padding:1px 5px;border-radius:4px;font:12px Consolas,monospace}',
+        '#zk-usage-box b{color:#14263f}',
+        '.zk-head{flex-wrap:wrap;row-gap:4px}',
+        '.zk-meta{font-size:10.5px;font-weight:400;color:#85898f;flex-basis:100%;white-space:nowrap}',
+        '.zk-roster-date{font-size:10.5px;font-weight:400;color:#d97745;flex-basis:100%;white-space:nowrap;margin-top:-4px}',
+        '.zk-usage-btn{border:1px solid #f2d3bd;background:#fff7f1;color:#d97745;border-radius:6px;padding:2px 8px;',
+        ' font-size:11px;cursor:pointer;margin-left:auto;font-weight:500;line-height:1.5}'
+      ].join('');
+      document.head.appendChild(st);
+      uBox = document.createElement('div');
+      uBox.id = 'zk-usage-box';
+      uBox.innerHTML = '<div class="u-hd"><b>使用说明</b><button type="button" class="u-close">关闭</button></div><div class="u-bd"></div>';
+      document.body.appendChild(uBox);
+      uBox.addEventListener('mouseenter', () => { if (uTimer) clearTimeout(uTimer); });
+      uBox.addEventListener('mouseleave', () => { if (!uPinned) uTimer = setTimeout(hideUsage, 180); });
+      uBox.querySelector('.u-close').addEventListener('click', hideUsage);
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideUsage(); });
+    }
+    uBox.querySelector('.u-bd').innerHTML = renderUsageMD(USAGE_MD.replace('%META%', metaLine()));
+    uBox.style.display = 'block';
+  }
+  function bindUsageBtn(btn) {
+    btn.addEventListener('mouseenter', () => showUsage(false));
+    btn.addEventListener('mouseleave', () => { if (!uPinned) uTimer = setTimeout(hideUsage, 180); });
+    btn.addEventListener('click', (e) => { e.stopPropagation(); showUsage(true); });
+  }
+
+  /* 内置同事名单：上海链家二手房事业部在职人员，分线版（1392 个分组 / 18520 人；分组=分行×业务线，二手/租赁）
    数据源：UC 组织人员，2026-12-26 在职。deflate+base64 压缩，运行时解压。 */
 const ROSTER_PACKED = [
   "eNqMvddSI122NXrfT9LnLr257P1af3QEpoQ3gsIjCm+rEKIQRsLoZZQp6ep/hTPHNCtVH9Q+p4Po2Du7QKllph1jzP7LQvn4PHjt" +
@@ -3697,6 +3795,7 @@ function bytesToUtf8(bytes) {
     '.wrap{width:min(940px,calc(100% - 32px));margin:0 auto;padding:24px 0 64px}',
     '.hero{padding:24px 26px;border:1px solid #eadfd8;border-radius:16px;background:linear-gradient(135deg,#fff,#fffaf6 58%,#fff1e7);margin-bottom:14px}',
     '.hero h1{margin:0 0 6px;font-size:25px;letter-spacing:-.02em}.hero p{margin:0;color:var(--muted)}',
+    '.board-meta{margin-left:10px;font-size:12px;font-weight:400;color:var(--muted);letter-spacing:0}',
     '.info{display:flex;flex-wrap:wrap;gap:8px 18px;padding:11px 15px;background:var(--soft);border:1px solid #eadfd8;border-radius:10px;font-size:13px;margin-bottom:14px}',
     '.info b{color:var(--strong)}',
     '.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:14px}',
@@ -3762,8 +3861,8 @@ function bytesToUtf8(bytes) {
 
     const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
       + '<meta name="viewport" content="width=device-width,initial-scale=1">'
-      + '<title>' + escHtml(boardTitle) + '</title><style>' + BOARD_CSS + '</style></head><body><div class="wrap">'
-      + '<div class="hero"><h1>' + escHtml(boardTitle) + '</h1><p>' + (self.name ? escHtml(self.name) + ' · ' : '') + '客源池合作发起检测</p></div>'
+      + '<title>' + escHtml(boardTitle + ' · ' + metaLine()) + '</title><style>' + BOARD_CSS + '</style></head><body><div class="wrap">'
+      + '<div class="hero"><h1>' + escHtml(boardTitle) + '<span class="board-meta">' + escHtml(metaLine()) + '</span></h1><p>' + (self.name ? escHtml(self.name) + ' · ' : '') + '客源池合作发起检测</p></div>'
       + '<div class="info"><span>登录经纪人：<b>' + escHtml(selfLabel) + '</b></span>'
       + (branchText ? '<span>检测分行：<b>' + escHtml(branchText) + '</b></span>' : '')
       + '<span>客源总数：<b>' + RUN.customers.length + '</b></span>'
@@ -4193,16 +4292,23 @@ function bytesToUtf8(bytes) {
       el('div', { class: 'zk-hint', style: 'margin-top:10px' }, ['请在已登录的贝壳客源页面使用；检测期间不要关闭本页。Excel 与看板会直接下载到本地。']),
     ]);
     const headTitle = el('b', null, ['重客检测']);
+    const usageBtn = el('button', {
+      type: 'button', class: 'zk-usage-btn', title: '悬停查看、点击固定', text: '使用说明'
+    });
+    bindUsageBtn(usageBtn);
     const head = el('div', { class: 'zk-head' }, [
       headTitle,
       el('span', { class: 'zk-hint' }, ['不可作为合作人扫描']),
+      usageBtn,
       el('span', { class: 'zk-x', title: '收起' }, ['×']),
+      el('span', { class: 'zk-meta' }, [metaLine()]),
+      el('span', { class: 'zk-roster-date' }, [rosterDateLine()]),
     ]);
     const panel = el('div', { id: 'zk-panel' }, [head, body]);
     const ball = el('div', { id: 'zk-ball', title: '重客检测' }, [el('span', null, ['重客']), el('span', { class: 'zk-dot' }, ['0'])]);
     const elWrapper = el('div', { id: 'zk-root' }, [ball, panel]);
 
-    head.lastChild.addEventListener('click', () => panel.classList.remove('show'));
+    head.querySelector('.zk-x').addEventListener('click', () => panel.classList.remove('show'));
     ball.addEventListener('click', () => {
       panel.classList.toggle('show');
       if (panel.classList.contains('show')) ensureRoster().then(() => { renderChips(); }).catch(() => {});

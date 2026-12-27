@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        IM聊聊
 // @namespace    https://house.link.lianjia.com/
-// @version      2.4.0
+// @version      2.4.2
 // @description  在维护人名字后加【去IM聊聊】按钮，点击直接打开 IM 聊天窗口并填入维护人工号；IM 窗口内浮窗展示精简房源文案，可一键带入聊天输入框或放弃。
 // @author       有你真好
 // @match        https://house.link.lianjia.com/housedel/view*
@@ -17,6 +17,106 @@
 
 (function () {
   'use strict';
+
+  /* ---- 统一元信息与内置 MD 使用说明 ---- */
+  var SCRIPT_VERSION = '2.4.2';
+  var SCRIPT_AUTHOR = '有你真好';
+  var SCRIPT_UPDATED = '2026年12月27日 16:20';
+  function metaLine() {
+    return 'v' + SCRIPT_VERSION + ' · 作者：' + SCRIPT_AUTHOR + ' · 更新于 ' + SCRIPT_UPDATED;
+  }
+  var USAGE_MD = [
+    '# IM聊聊 · 使用说明',
+    '%META%',
+    '',
+    '## 功能一览',
+    '- **维护人一键开聊**：房源详情页在维护人姓名后自动加「去IM聊聊」按钮，点击打开 IM 聊天窗口并自动填入对方工号。',
+    '- **房源文案浮窗**：进入 IM 窗口后右下角弹出「房源信息」浮窗，自动生成精简房源介绍，可直接修改。',
+    '- **一键带入**：点「一键带入」把文案写入聊天输入框；点「放弃」关闭浮窗。',
+    '- **浮窗可拖动**：按住「房源信息」标题栏即可移动位置。',
+    '',
+    '## 快速开始',
+    '1. 打开链家 LINK 房源详情页，等待维护人区域出现「去IM聊聊」。',
+    '2. 点击后 IM 窗口打开，房源信息浮窗自动出现。',
+    '3. 核对文案后点「一键带入」，再按平时方式发送。',
+    '',
+    '## 菜单与排查',
+    '- 脚本猫菜单提供「重新扫描维护人按钮」「预览房源卡片参数」。',
+    '- 若按钮未出现，点「重新扫描维护人按钮」；若浮窗未出现，刷新 IM 窗口后重试。',
+    '',
+    '## 作者与版本',
+    '- 作者：有你真好；标题后固定显示版本号、作者与脚本生成时的更新时间。'
+  ].join('\n');
+  function uEsc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+  function uInline(s) {
+    return uEsc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  }
+  function renderUsageMD(md) {
+    return String(md || '').split(/\r?\n/).map(function (line) {
+      if (!line.trim()) return '';
+      var h = line.match(/^(#{1,3})\s+(.*)$/);
+      if (h) return '<h' + h[1].length + '>' + uInline(h[2]) + '</h' + h[1].length + '>';
+      var li = line.match(/^\s*[-*]\s+(.*)$/);
+      if (li) return '<div class="u-li">• ' + uInline(li[1]) + '</div>';
+      var num = line.match(/^\s*(\d+)\.\s+(.*)$/);
+      if (num) return '<div class="u-li">' + num[1] + '. ' + uInline(num[2]) + '</div>';
+      return '<p>' + uInline(line) + '</p>';
+    }).join('');
+  }
+  var uBox = null, uTimer = null, uPinned = false;
+  function hideUsage() {
+    uPinned = false;
+    if (uBox) uBox.style.display = 'none';
+  }
+  function showUsage(pin) {
+    if (uTimer) { clearTimeout(uTimer); uTimer = null; }
+    if (pin === true) {
+      if (uPinned) { hideUsage(); return; }
+      uPinned = true;
+    }
+    if (!uBox) {
+      var st = document.createElement('style');
+      st.textContent = [
+        '#im-usage-box{position:fixed;right:24px;bottom:24px;z-index:2147483647;width:min(460px,calc(100vw - 32px));max-height:76vh;overflow:auto;',
+        ' background:#fff;color:#1f2937;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 18px 48px rgba(15,23,42,.22);',
+        ' font:13px/1.65 -apple-system,"Microsoft YaHei",sans-serif;display:none}',
+        '#im-usage-box .u-hd{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;',
+        ' padding:10px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0}',
+        '#im-usage-box .u-hd b{font-size:14px;color:#14263f}',
+        '#im-usage-box .u-close{border:1px solid #e2e8f0;background:#fff;color:#475569;border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}',
+        '#im-usage-box .u-bd{padding:14px 16px}',
+        '#im-usage-box h1{font-size:16px;margin:0 0 4px;color:#14263f}',
+        '#im-usage-box h2{font-size:13px;margin:14px 0 6px;color:#1d4ed8;border-bottom:1px dashed #dbe3ec;padding-bottom:4px}',
+        '#im-usage-box p{margin:6px 0;font-size:12px;color:#475569}',
+        '#im-usage-box .u-li{margin:4px 0;font-size:12.5px;color:#334155}',
+        '#im-usage-box code{background:#f1f5f9;color:#1d4ed8;padding:1px 5px;border-radius:4px;font:12px Consolas,monospace}',
+        '#im-usage-box b{color:#14263f}',
+        '.im-meta{font-size:10.5px;font-weight:400;color:#64748b;margin-left:8px;white-space:nowrap}',
+        '.im-usage-btn{border:1px solid #cbd5e1;background:#fff;color:#1d4ed8;border-radius:5px;padding:2px 8px;',
+        ' font-size:11px;cursor:pointer;margin-left:auto;margin-right:8px}'
+      ].join('');
+      document.head.appendChild(st);
+      uBox = document.createElement('div');
+      uBox.id = 'im-usage-box';
+      uBox.innerHTML = '<div class="u-hd"><b>使用说明</b><button type="button" class="u-close">关闭</button></div><div class="u-bd"></div>';
+      document.body.appendChild(uBox);
+      uBox.addEventListener('mouseenter', function () { if (uTimer) clearTimeout(uTimer); });
+      uBox.addEventListener('mouseleave', function () { if (!uPinned) uTimer = setTimeout(hideUsage, 180); });
+      uBox.querySelector('.u-close').addEventListener('click', hideUsage);
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hideUsage(); });
+    }
+    uBox.querySelector('.u-bd').innerHTML = renderUsageMD(USAGE_MD.replace('%META%', metaLine()));
+    uBox.style.display = 'block';
+  }
+  function bindUsageBtn(btn) {
+    btn.addEventListener('mouseenter', function () { showUsage(false); });
+    btn.addEventListener('mouseleave', function () { if (!uPinned) uTimer = setTimeout(hideUsage, 180); });
+    btn.addEventListener('click', function (e) { e.stopPropagation(); showUsage(true); });
+  }
 
   var TAG = '[IM聊聊]';
   var KEY_CHAT_ID = 'im_chat_live_id';  // 聊天窗口要定位的同事工号
@@ -526,7 +626,7 @@
     var panel = document.createElement('div');
     panel.id = 'im-card-panel';
     panel.innerHTML = [
-      '<div class="im-card-head"><span>房源信息</span><span class="im-card-x" title="关闭">×</span></div>',
+      '<div class="im-card-head"><span>房源信息</span><button type="button" class="im-usage-btn" title="悬停查看、点击固定">使用说明</button><span class="im-meta">' + uEsc(metaLine()) + '</span><span class="im-card-x" title="关闭">×</span></div>',
       '<textarea class="im-card-text" spellcheck="false"></textarea>',
       '<div class="im-card-foot">',
       '<button type="button" class="im-card-ok">一键带入</button>',
@@ -535,6 +635,7 @@
       '<div class="im-card-tip"></div>'
     ].join('');
     document.body.appendChild(panel);
+    bindUsageBtn(panel.querySelector('.im-usage-btn'));
 
     // 浮窗可拖动：按住标题栏移动（× 关闭按钮除外）
     (function makeDraggable() {
@@ -542,6 +643,7 @@
       var dragging = false;
       var startX = 0, startY = 0, startL = 0, startT = 0;
       head.addEventListener('mousedown', function (e) {
+        if (e.target && e.target.closest && e.target.closest('.im-card-x,.im-usage-btn,.im-meta')) return;
         if (e.target && e.target.classList && e.target.classList.contains('im-card-x')) return;
         var r = panel.getBoundingClientRect();
         panel.style.left = r.left + 'px';
