@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         房源维护完成度汇总表
 // @namespace    https://house.link.lianjia.com/
-// @version      5.3.0
+// @version      5.4.0
 // @author       有你真好
-// @description  房源维护度看板：按当前页面显示的房源列表采集并无上限自动翻页，重新采集前询问是否保存当前看板，带「还在拉取数据，请勿动」悬浮提示，支持一步到优/良房筛选与导出内置全量数据的独立HTML看板；所有看板/报告标题附版本号、作者与生成时间
+// @description  房源维护度看板：按当前页面显示的房源列表采集并无上限自动翻页，重新采集前询问是否保存当前看板，带「还在拉取数据，请勿动」悬浮提示，支持一步到优/良房筛选与导出内置全量数据的独立HTML看板；内置Markdown使用说明，所有看板/报告标题附版本号、作者与生成时间
 // @match        https://house.link.lianjia.com/search/sale/default/gdiv_mt*
 // @run-at       document-idle
 // @grant        none
@@ -21,10 +21,114 @@
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
 
-  const SCRIPT_VERSION = '5.3.0';
+  const SCRIPT_VERSION = '5.4.0';
   const SCRIPT_AUTHOR = '有你真好';
   // 所有看板/报告标题统一附：版本号 · 作者 · 生成时间（年月日时分）
   const metaLine = (at) => `v${SCRIPT_VERSION} · 作者：${SCRIPT_AUTHOR} · 更新于 ${at || formatCollectedAt()}`;
+
+  // 内置 Markdown 使用说明（%META% 会在弹出时替换为当前版本、作者与生成时间）
+  const USAGE_MD = [
+    '# 房源维护度看板 · 使用说明',
+    '%META%',
+    '',
+    '## 功能一览',
+    '- **一次采全**：按你当前在网页选好的房源列表自动翻页拉全量数据，无页数上限；采集时大字提示「还在拉取数据，请勿动」。',
+    '- **维护明细**：读取每套房源的维护分与未完成任务（含子项），点行即在下方展开；房源编号可直达详情页。',
+    '- **目标管理**：按 71% / 51% 判定优房、良房，浅绿标「差一步到优房」、浅黄标「差一步到良房」，并可一键筛选。',
+    '- **留存方便**：一键导出全部数据内置的离线 HTML 看板，或导出 Excel(CSV)、复制表格。',
+    '',
+    '## 一、适用页面与安装',
+    '- 适用页面：`https://house.link.lianjia.com/search/sale/default/gdiv_mt`（需先登录链家 LINK）。',
+    '- 安装 / 更新：在脚本猫中新建脚本粘贴本文件全部内容并启用；已安装的可通过脚本头的更新链接直接升级。',
+    '',
+    '## 二、快速开始',
+    '1. 登录链家 LINK，打开上面的房源列表页。',
+    '2. 在网页上自己选好要显示的房源筛选条件（脚本**不会**替你切换「本组维护房」等筛选项）。',
+    '3. 点右下角蓝色悬浮按钮「房源维护度看板」打开看板（按钮和面板标题栏都可按住拖动）。',
+    '4. 点右上角「采集」开始。「自动翻页采集全部」默认勾选，会按当前列表一直翻到最后一页，不受页数限制。',
+    '5. 采集期间页面上方会显示大号蓝色提示「还在拉取数据，请勿动」，**请保持页面不动**，采完自动消失。',
+    '',
+    '## 三、重新采集前的保存询问',
+    '看板里已有数据时再点「采集」，会先弹出「当前看板有数据需要保存么？」：',
+    '- **需要，先导出HTML看板**：先导出离线 HTML 看板留存，再清空当前数据按网页现有列表重采。',
+    '- **不需要，直接清空并重采**：不保存，直接清空重采。',
+    '- **取消**（点空白处或按 Esc）：保留当前数据，不采集。',
+    '',
+    '## 四、看板怎么看',
+    '- 12 列与网页端一致：楼盘名称、户型、面积、总价、单价、楼层、朝向、15天带看、评分、维护完成度、挂牌、维护人。',
+    '- 点击任意表头可排序；默认按维护完成度从低到高排，方便先处理差的房源。',
+    '- **点任意一行**，下方「未完成任务明细」显示该房源的维护分、还有几项没完成，以及每项得分和未完成的子项。',
+    '- 楼盘名称下方和明细标题里的**房源编号都可点击**，新标签页打开该房源详情页。',
+    '',
+    '## 五、目标分档与颜色（我们的目标：全优房 / 良房）',
+    '- **优房**：维护度 ≥ 71%（超过 70%）；**良房**：51% – 70%（超过 50%）；≤ 50% 为待提升。',
+    '- **浅绿色整行 + 「差一步到优房」**：66% – 70%，距优房只差 1~5 个百分点。',
+    '- **浅黄色整行 + 「差一步到良房」**：46% – 50%，距良房只差 1~5 个百分点。',
+    '- 筛选栏实时显示「当前 X 套 · 优房 Y · 良房 Z · 冲优 N · 冲良 M」。',
+    '',
+    '## 六、筛选与导出',
+    '- 可按等级、维护人、「一步到优房 / 一步到良房 / 两者」、关键词筛选，还可勾选「只看有未完成任务」，各项可叠加。',
+    '- **导出看板(HTML)**：生成独立离线 HTML 文件，**全部采集数据内置**，无需登录联网即可打开，支持排序、筛选、点行看明细、导出 CSV、打印/存 PDF，适合存档或发给同事。',
+    '- **导出 Excel(CSV)** / **复制表格**：按当前筛选结果导出，CSV 带 UTF-8 BOM，Excel 直接打开不乱码。',
+    '- **检查页面**：采集结果不对时点它，把弹出的诊断信息发给作者核对。',
+    '',
+    '## 七、注意事项',
+    '- 数据按房源编号缓存于当前页面会话，刷新或关闭网页会清空；需要长期留存请点「导出看板(HTML)」。',
+    '- 采集时不要手动翻页或点击页面上的筛选、排序，以免打断自动翻页。',
+    '- 作者：有你真好；脚本内的版本号、作者与生成时间会显示在看板与导出报告的标题后。'
+  ].join('\n');
+
+  let usageBox = null;
+  let usagePinned = false;
+  let usageHideTimer = null;
+
+  // 轻量 Markdown 渲染（标题、列表、粗体、行内代码），不依赖外部库
+  function renderMD(md) {
+    const inline = (s) => esc(s)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+    const out = [];
+    let list = null;
+    const flush = () => { if (list) { out.push('</' + list + '>'); list = null; } };
+    for (const raw of String(md || '').split(/\r?\n/)) {
+      const line = raw.trimEnd();
+      if (!line.trim()) { flush(); continue; }
+      let m;
+      if ((m = line.match(/^(#{1,4})\s+(.*)$/))) {
+        flush();
+        out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`);
+      } else if ((m = line.match(/^[-*]\s+(.*)$/))) {
+        if (list !== 'ul') { flush(); out.push('<ul>'); list = 'ul'; }
+        out.push(`<li>${inline(m[1])}</li>`);
+      } else if ((m = line.match(/^\d+[.)]\s+(.*)$/))) {
+        if (list !== 'ol') { flush(); out.push('<ol>'); list = 'ol'; }
+        out.push(`<li>${inline(m[1])}</li>`);
+      } else {
+        flush();
+        out.push(`<p>${inline(line)}</p>`);
+      }
+    }
+    flush();
+    return out.join('');
+  }
+  function openUsage() {
+    if (usageHideTimer) { clearTimeout(usageHideTimer); usageHideTimer = null; }
+    if (!usageBox) return;
+    const body = usageBox.querySelector('.hz-u-body');
+    if (body) body.innerHTML = renderMD(USAGE_MD.replace('%META%', metaLine()));
+    usageBox.style.display = 'block';
+  }
+  function scheduleCloseUsage() {
+    if (usageHideTimer) clearTimeout(usageHideTimer);
+    usageHideTimer = setTimeout(() => {
+      if (!usagePinned && usageBox) usageBox.style.display = 'none';
+    }, 250);
+  }
+  function closeUsage() {
+    usagePinned = false;
+    if (usageHideTimer) { clearTimeout(usageHideTimer); usageHideTimer = null; }
+    if (usageBox) usageBox.style.display = 'none';
+  }
 
   const houseUrl = (code) => 'https://house.link.lianjia.com/housedel/view?housedelCode=' + encodeURIComponent(code);
 
@@ -1209,6 +1313,27 @@
         #hz-ask-mask .hz-ask-btns button[data-ask="save"]{background:linear-gradient(120deg,#1e4d8c,#2f6fed);
           border-color:#2f6fed;color:#fff;box-shadow:0 4px 12px rgba(47,111,237,.28);}
         #hz-ask-mask .hz-ask-btns button[data-ask="save"]:hover{filter:brightness(1.07);}
+        #hz-usage-box{position:fixed;right:24px;top:80px;z-index:2147483645;display:none;
+          width:min(620px,calc(100vw - 48px));max-height:calc(100vh - 130px);overflow:auto;
+          background:#fff;color:#1e293b;border:1px solid #dbe3ec;border-radius:14px;
+          box-shadow:0 22px 64px rgba(15,23,42,.24),0 2px 8px rgba(15,23,42,.06);
+          font:13px/1.7 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif;}
+        #hz-usage-box .hz-u-hd{position:sticky;top:0;background:linear-gradient(120deg,#14263f,#24537f);color:#fff;
+          padding:12px 18px;display:flex;align-items:center;gap:10px;border-radius:14px 14px 0 0;}
+        #hz-usage-box .hz-u-hd b{font-size:15px;}
+        #hz-usage-box .hz-u-hd .hz-u-meta{font-size:11px;color:rgba(255,255,255,.86);font-weight:400;}
+        #hz-usage-box .hz-u-close{margin-left:auto;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);
+          color:#fff;border-radius:6px;padding:3px 10px;cursor:pointer;font:inherit;font-size:12px;}
+        #hz-usage-box .hz-u-close:hover{background:rgba(255,255,255,.28);}
+        #hz-usage-box .hz-u-body{padding:14px 20px 20px;}
+        #hz-usage-box .hz-u-body h1{font-size:17px;color:#14263f;margin:0 0 4px;}
+        #hz-usage-box .hz-u-body h2{font-size:14px;color:#1e4d8c;margin:16px 0 6px;padding-bottom:4px;border-bottom:1px solid #e8eef5;}
+        #hz-usage-box .hz-u-body p{margin:5px 0;color:#334155;}
+        #hz-usage-box .hz-u-body ul,#hz-usage-box .hz-u-body ol{margin:5px 0;padding-left:22px;color:#334155;}
+        #hz-usage-box .hz-u-body li{margin:3px 0;}
+        #hz-usage-box .hz-u-body b{color:#14263f;}
+        #hz-usage-box .hz-u-body code{background:#f1f5f9;color:#1d4ed8;padding:1px 5px;border-radius:4px;font:12px Consolas,monospace;}
+        #hz-usage-box .hz-u-tip{padding:0 20px 14px;font-size:11px;color:#94a3b8;}
       </style>
       <div class="hz-hd" id="hz-drag-hd" title="按住标题栏可拖动面板">
         <div class="hz-logo">维</div>
@@ -1219,6 +1344,7 @@
           <button data-act="html">导出看板(HTML)</button>
           <button data-act="csv">导出 Excel(CSV)</button>
           <button data-act="copy">复制表格</button>
+          <button data-act="usage" id="hz-usage-btn" title="鼠标划过即显示，点击可固定阅读">使用说明</button>
           <button data-act="diag">检查页面</button>
           <button data-act="close">关闭</button>
         </div>
@@ -1278,6 +1404,30 @@
         </div>
       </div>`;
     document.body.appendChild(saveAsk);
+
+    // 内置 Markdown 使用说明浮层：鼠标划过按钮显示，划走自动消失；点击按钮可固定阅读
+    usageBox = document.createElement('div');
+    usageBox.id = 'hz-usage-box';
+    usageBox.innerHTML = `
+      <div class="hz-u-hd"><b>使用说明</b><span class="hz-u-meta">${esc(metaLine())}</span>
+        <button class="hz-u-close" type="button">关闭</button></div>
+      <div class="hz-u-body"></div>
+      <div class="hz-u-tip">鼠标移到「使用说明」按钮即显示，移开自动隐藏；点击按钮可固定阅读，再点或按 Esc 关闭</div>`;
+    document.body.appendChild(usageBox);
+
+    const usageBtn = panel.querySelector('#hz-usage-btn');
+    usageBtn.addEventListener('mouseenter', openUsage);
+    usageBtn.addEventListener('mouseleave', scheduleCloseUsage);
+    usageBtn.addEventListener('click', () => {
+      if (usagePinned) closeUsage();
+      else { usagePinned = true; openUsage(); }
+    });
+    usageBox.addEventListener('mouseenter', () => {
+      if (usageHideTimer) { clearTimeout(usageHideTimer); usageHideTimer = null; }
+    });
+    usageBox.addEventListener('mouseleave', scheduleCloseUsage);
+    usageBox.querySelector('.hz-u-close').addEventListener('click', closeUsage);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeUsage(); });
 
     // 悬浮按钮与面板均可自由拖动（区分拖动与点击，避免拖完误触发开关）
     const makeDraggable = (handle, target, boundsFn, onDrag) => {
