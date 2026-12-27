@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name        IM聊聊
 // @namespace    https://house.link.lianjia.com/
-// @version      2.4.3
+// @version      2.4.4
 // @description  在维护人名字后加【去IM聊聊】按钮，点击直接打开 IM 聊天窗口并填入维护人工号；IM 窗口内浮窗展示精简房源文案，可一键带入聊天输入框或放弃。
 // @author       有你真好
 // @match        https://house.link.lianjia.com/housedel/view*
-// @match        https://im.ke.com/*
+// @match        https://im.ke.com/
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addStyle
@@ -19,9 +19,9 @@
   'use strict';
 
   /* ---- 统一元信息与内置 MD 使用说明 ---- */
-  var SCRIPT_VERSION = '2.4.3';
+  var SCRIPT_VERSION = '2.4.4';
   var SCRIPT_AUTHOR = '有你真好';
-  var SCRIPT_UPDATED = '2026年12月27日 16:35';
+  var SCRIPT_UPDATED = '2026年12月27日 17:31';
   function metaLine() {
     return 'v' + SCRIPT_VERSION + ' · 作者：' + SCRIPT_AUTHOR + ' · 更新于 ' + SCRIPT_UPDATED;
   }
@@ -180,6 +180,8 @@
    *  - 弹出房源信息浮窗（一键带入 / 放弃）
    * ========================================================== */
   if (location.hostname === 'im.ke.com') {
+    // 只在 IM 主窗口（https://im.ke.com/）运行，避免误入 /transmitHousingData 等转发房源页
+    if (location.pathname !== '/' && location.pathname !== '/index.html') return;
     runImSide();
     return;
   }
