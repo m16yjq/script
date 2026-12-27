@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         房源维护完成度汇总表
 // @namespace    https://house.link.lianjia.com/
-// @version      5.2.0
+// @version      5.3.0
 // @author       有你真好
-// @description  房源维护度看板：按当前页面显示的房源列表采集并无上限自动翻页，重新采集前询问是否保存当前看板，带「还在拉取数据，请勿动」悬浮提示，支持一步到优/良房筛选与导出内置全量数据的独立HTML看板
+// @description  房源维护度看板：按当前页面显示的房源列表采集并无上限自动翻页，重新采集前询问是否保存当前看板，带「还在拉取数据，请勿动」悬浮提示，支持一步到优/良房筛选与导出内置全量数据的独立HTML看板；所有看板/报告标题附版本号、作者与生成时间
 // @match        https://house.link.lianjia.com/search/sale/default/gdiv_mt*
 // @run-at       document-idle
 // @grant        none
@@ -20,6 +20,11 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
+
+  const SCRIPT_VERSION = '5.3.0';
+  const SCRIPT_AUTHOR = '有你真好';
+  // 所有看板/报告标题统一附：版本号 · 作者 · 生成时间（年月日时分）
+  const metaLine = (at) => `v${SCRIPT_VERSION} · 作者：${SCRIPT_AUTHOR} · 更新于 ${at || formatCollectedAt()}`;
 
   const houseUrl = (code) => 'https://house.link.lianjia.com/housedel/view?housedelCode=' + encodeURIComponent(code);
 
@@ -1038,6 +1043,8 @@
       selectedIdx = (rowsData.find((r) => r.unfinished > 0) || rowsData[0] || {}).idx || null;
       const clockEl = panel.querySelector('#hz-clock');
       if (clockEl) clockEl.textContent = `采集于 ${collectedAt}`;
+      const metaEl = panel.querySelector('#hz-meta');
+      if (metaEl) metaEl.textContent = metaLine(formatCollectedAt());
       render();
       const withTasks = rowsData.filter((r) => r.tasks.length > 0).length;
       setStatus(`采集完成（${collectedAt}）：${rowsData.length} 套，${withTasks} 套读到未完成任务明细（接口直取 ${apiOkTotal}，悬浮框直读 ${directTotal}，悬浮补采 ${hoverTotal}；房源库 ${houseDB.size} 套）` +
@@ -1070,6 +1077,9 @@
           border:1px solid rgba(255,255,255,.35);box-shadow:0 2px 8px rgba(0,0,0,.18);}
         #hz-maintain-panel .hz-hd h2{margin:0;font-size:17px;font-weight:700;color:#fff;letter-spacing:.4px;
           text-shadow:0 1px 2px rgba(0,0,0,.18);}
+        #hz-maintain-panel .hz-hd .hz-meta{display:inline-block;margin-left:10px;font-size:11.5px;font-weight:500;
+          letter-spacing:0;color:rgba(255,255,255,.88);background:rgba(255,255,255,.14);
+          padding:2px 9px;border-radius:12px;border:1px solid rgba(255,255,255,.2);vertical-align:middle;}
         #hz-maintain-panel .hz-hd .hz-sub{font-size:11px;color:#dbeafe;margin-top:2px;}
         #hz-maintain-panel .hz-clock{margin-left:12px;font-size:12px;color:#fff;background:rgba(255,255,255,.16);
           border:1px solid rgba(255,255,255,.28);padding:5px 10px;border-radius:7px;
@@ -1202,7 +1212,7 @@
       </style>
       <div class="hz-hd" id="hz-drag-hd" title="按住标题栏可拖动面板">
         <div class="hz-logo">维</div>
-        <div><h2>房源维护度看板</h2><div class="hz-sub">按当前显示的房源列表采集 · 直连维护分接口 · 拖动标题栏移动面板</div></div>
+        <div><h2>房源维护度看板<span class="hz-meta" id="hz-meta">${esc(metaLine(formatCollectedAt()))}</span></h2><div class="hz-sub">按当前显示的房源列表采集 · 直连维护分接口 · 拖动标题栏移动面板</div></div>
         <div id="hz-clock" class="hz-clock">采集于 --</div>
         <div class="hz-btns">
           <button data-act="refresh">采集</button>
@@ -1580,7 +1590,8 @@
 
   /* ================= 8. 导出 / 复制 / 自检 ================= */
   // 生成独立离线 HTML 看板：全部采集数据内置，无需登录或联网也能筛选、排序、查看未完成任务
-  function buildBoardHTML(data, collectedAt, baseCSS) {
+  function buildBoardHTML(data, collectedAt, baseCSS, generatedAt) {
+    const meta = esc(metaLine(generatedAt || collectedAt));
     const safeJson = JSON.stringify(data || [])
       .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
     const safeAt = JSON.stringify(collectedAt || '').replace(/</g, '\\u003c');
@@ -1596,7 +1607,7 @@
       '<div id="hz-maintain-panel">',
       '  <div class="hz-hd">',
       '    <div class="hz-logo">维</div>',
-      '    <div><h2>房源维护度看板</h2><div class="hz-sub">离线看板 · 全部数据已内置 · 点任意一行查看该房源未完成任务</div></div>',
+      '    <div><h2>房源维护度看板<span class="hz-meta">' + meta + '</span></h2><div class="hz-sub">离线看板 · 全部数据已内置 · 点任意一行查看该房源未完成任务</div></div>',
       '    <div id="hz-clock" class="hz-clock"></div>',
       '    <div class="hz-btns">',
       '      <button id="btn-csv">导出 Excel(CSV)</button>',
@@ -1844,7 +1855,7 @@ render();
 
     return '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n' +
       '<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
-      '<title>房源维护度看板 · 采集于 ' + esc(collectedAt || '') + '</title>\n' +
+      '<title>房源维护度看板 · ' + meta + '</title>\n' +
       '<style>' + css + '</style>\n</head>\n<body>\n' + ui + '\n' +
       '<script>const BOARD_DATA=' + safeJson + ';const BOARD_AT=' + safeAt + ';\n' + script + '\n<' + '/script>\n</body>\n</html>';
   }
@@ -1852,7 +1863,7 @@ render();
   function exportHTML() {
     if (!rowsData.length) { setStatus('请先采集数据再导出看板'); return; }
     const styleEl = panel && panel.querySelector('style');
-    const html = buildBoardHTML(rowsData, collectedAt || formatCollectedAt(), styleEl ? styleEl.textContent : '');
+    const html = buildBoardHTML(rowsData, collectedAt || formatCollectedAt(), styleEl ? styleEl.textContent : '', formatCollectedAt());
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
     const d = new Date();
@@ -1911,6 +1922,7 @@ render();
     const tips = [...document.querySelectorAll('.ked-tooltip')];
     const sample = rowsData[0] || {};
     const info = [
+      '房源维护度看板 · 自检报告 · ' + metaLine(),
       '页面地址: ' + location.href,
       '页面筛选: 脚本不自动切换，按当前显示的列表采集',
       '采集时间: ' + (collectedAt || '尚未采集'),
@@ -1930,7 +1942,7 @@ render();
       '首行解析结果: ' + JSON.stringify(sample, null, 2).slice(0, 800)
     ].join('\n');
     const w = window.open('', '_blank');
-    if (w) w.document.write('<pre style="font:13px/1.6 Consolas,monospace;white-space:pre-wrap">' + esc(info) + '</pre>');
+    if (w) w.document.write('<h2 style="font:700 18px/1.5 -apple-system,\'Microsoft YaHei\',sans-serif;color:#14263f;margin:0 0 12px">房源维护度看板 · 自检报告<span style="margin-left:10px;font-size:12px;font-weight:500;color:#64748b">' + esc(metaLine()) + '</span></h2><pre style="font:13px/1.6 Consolas,monospace;white-space:pre-wrap">' + esc(info) + '</pre>');
     else setStatus(info.replace(/\n/g, ' | '));
   }
 
