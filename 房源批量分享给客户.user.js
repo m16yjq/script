@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         房源批量分享给客户
-// @version      9.7.2
+// @version      9.7.3
 // @description  房源列表页 / 地图找房页勾选多套后（地图页支持无链接卡片，多路探测）：在火石物料页内模拟点击「分享至手机」，取回官方生成的批量分享二维码（Link APP 扫码即分享多套房源，含实勘图）；另可勾选房源一键导出对比表（Excel，含户型图）；批量加关注/取消关注直连真实接口 4 并发，已关注跳过并记录状态到 localStorage
 // @author       有你真好
 // @match        https://house.link.lianjia.com/search/sale/*
@@ -19,10 +19,11 @@
   'use strict';
 
   /* ---- 统一元信息与内置 MD 使用说明 ---- */
-  const SCRIPT_VERSION = '9.7.2';
+  const SCRIPT_VERSION = '9.7.3';
   const SCRIPT_AUTHOR = '有你真好';
-  const SCRIPT_UPDATED = '2026年12月27日 16:20';
+  const SCRIPT_UPDATED = '2026年12月27日 16:35';
   const metaLine = () => `v${SCRIPT_VERSION} · 作者：${SCRIPT_AUTHOR} · 更新于 ${SCRIPT_UPDATED}`;
+  const USAGE_ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAADNElEQVR4AbSUSWiTURDHZ977TE2qdavUtrQFixUlFUQRrQjSiwcFQW+KoBdFQfTgviGo4AKCigsuF/WmHvTghiAetLfWirVim2pLVLrbxjRN8t6M81nSNP1SAoIf8zLzZv7v97285VPwn56JwFgEkF/mOKuqtb6/UelvJ5SOX0RFx5QeXqucL/Md51QJQLnMKysjWxJLAUrL/P5zm0A9v0+0+RrZit1kfVuYcA/ZvFtk510mPrpAOc+qHGelwH3SMswDDgDMKQsELh2fU7xzz/SCQCkzaBmCY5oPGJaQxRtMC5cSPyh2nOVSzjAPWESbthcWrl+2qFpNGhjIEI/vzGCCA8xFFcx7x9c84PmIW2uDQa1fvQJMJsfrPf0SgQcZascXPOAqxCpfSwtgNDqqNRL1AkKXtITEY81dohnAU8bm3NgDZkvgtLW5tb/Nym8YMXFS6eb9SjdKHCfJpcyNfwL2p/op7wHXAzT0kOyYKNxBPYB0E3WoTsGudsQrLaAywM2ouR7hscgzzAMOIezbi6rpjtJD91DHTisdeqrxOhPULmY6FATKdwe5L/2sFJ8AbghbezaDKh1XIy5tP4x5V0dm9UWyNWfZ1jwntaGYYNkV4INniCpLmDWL/LXSZgfik49M6wcBQpLKMA9YqhQB6O0CaOwGeF+eh4kVs2bWBCsrfX4ERBF0oOILCI9kptv6AMKSct8lLm3ZwOkqgJJnVtG0goKAIHFk6aER0WoLd+WUyxzGytNxLjCi1v7JxBpjsdFRjkSo5fqJn8hygTkej0f6u3uGY3IL3aOXFJKcZWsRPX9fSqOWC0zDyWT7y2j05YPo0K8XqOwTpSMPERuixrQKxT0c4ryWCwyy3f1h5Jt3gRtvI8avIn5oQjjyaWTT/h0sc8krys9fd6SifPEFhXlHiRbJd3jtbAB3qaWc3VT2dDorH4FAqd9fvYC5YC6RXsI8da6lNYUAU9Mqb5QTLAITiUR6Yp2dDETwGwH6FHbIpZA99AJTGRmXCrN7AQyG4/HbpxKJpqtKm8NaN31FPP8dQErZx7jZnGARmZAxb58aU32S7KRnxgRbjXkjeffkictufwAAAP//GGaOAgAAAAZJREFUAwDIQTM8r8dTxwAAAABJRU5ErkJggg==';
   const USAGE_MD = [
     '# 房源批量分享给客户 · 使用说明',
     '%META%',
@@ -40,10 +41,7 @@
     '',
     '## 注意事项',
     '- 生成分享码依赖登录与火石物料页，请保持登录状态并允许弹窗。',
-    '- 关注/取消关注会真实改动账号数据；「清空已选」只清勾选，不影响已关注状态。',
-    '',
-    '## 作者与版本',
-    '- 作者：有你真好；标题后固定显示版本号、作者与脚本生成时的更新时间。'
+    '- 关注/取消关注会真实改动账号数据；「清空已选」只清勾选，不影响已关注状态。'
   ].join('\n');
   const uEsc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -61,40 +59,49 @@
       return `<p>${uInline(line)}</p>`;
     }).join('');
   }
-  let uBox = null, uTimer = null, uPinned = false;
+  let uBox = null, uTimer = null, uPinned = false, uStyleReady = false;
+  function ensureUsageStyle() {
+    if (uStyleReady) return;
+    uStyleReady = true;
+    const st = document.createElement('style');
+    st.textContent = [
+      '#lbs-usage-box{position:fixed;right:24px;bottom:24px;z-index:100000;width:min(460px,calc(100vw - 32px));max-height:76vh;overflow:auto;',
+      ' background:#fff;color:#1f2937;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 18px 48px rgba(15,23,42,.22);',
+      ' font:13px/1.65 -apple-system,"Microsoft YaHei",sans-serif;display:none}',
+      '#lbs-usage-box .u-hd{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;',
+      ' padding:10px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0}',
+      '#lbs-usage-box .u-hd b{font-size:14px;color:#14263f}',
+      '#lbs-usage-box .u-close{border:1px solid #e2e8f0;background:#fff;color:#475569;border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}',
+      '#lbs-usage-box .u-bd{padding:14px 16px}',
+      '#lbs-usage-box h1{font-size:16px;margin:0 0 4px;color:#14263f}',
+      '#lbs-usage-box h2{font-size:13px;margin:14px 0 6px;color:#1d4ed8;border-bottom:1px dashed #dbe3ec;padding-bottom:4px}',
+      '#lbs-usage-box p{margin:6px 0;font-size:12px;color:#475569}',
+      '#lbs-usage-box .u-li{margin:4px 0;font-size:12.5px;color:#334155}',
+      '#lbs-usage-box code{background:#f1f5f9;color:#1d4ed8;padding:1px 5px;border-radius:4px;font:12px Consolas,monospace}',
+      '#lbs-usage-box b{color:#14263f}',
+      '#lbs-toolbar .lbs-head{flex-wrap:wrap;row-gap:4px}',
+      '#lbs-toolbar .lbs-meta{font-size:10px;color:#909399;font-weight:400;flex-basis:100%;white-space:nowrap}',
+      '#lbs-toolbar .lbs-head .lbs-usage-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;',
+      ' width:22px!important;height:22px!important;min-width:22px!important;max-width:22px!important;min-height:22px!important;max-height:22px!important;',
+      ' padding:0;border:0;border-radius:50%;background:transparent;background-size:20px 20px;background-repeat:no-repeat;background-position:center;',
+      ' margin-left:auto;font-size:0!important;line-height:0;color:transparent;cursor:pointer;flex:none;transition:opacity .15s}',
+      '#lbs-toolbar .lbs-head .lbs-usage-btn:hover,#lbs-toolbar .lbs-head .lbs-usage-btn:focus-visible{opacity:.82;outline:none}'
+    ].join('');
+    (document.head || document.documentElement).appendChild(st);
+  }
+  ensureUsageStyle();
   function hideUsage() {
     uPinned = false;
     if (uBox) uBox.style.display = 'none';
   }
   function showUsage(pin) {
+    ensureUsageStyle();
     if (uTimer) { clearTimeout(uTimer); uTimer = null; }
     if (pin === true) {
       if (uPinned) { hideUsage(); return; }
       uPinned = true;
     }
     if (!uBox) {
-      const st = document.createElement('style');
-      st.textContent = [
-        '#lbs-usage-box{position:fixed;right:24px;bottom:24px;z-index:100000;width:min(460px,calc(100vw - 32px));max-height:76vh;overflow:auto;',
-        ' background:#fff;color:#1f2937;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 18px 48px rgba(15,23,42,.22);',
-        ' font:13px/1.65 -apple-system,"Microsoft YaHei",sans-serif;display:none}',
-        '#lbs-usage-box .u-hd{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;',
-        ' padding:10px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0}',
-        '#lbs-usage-box .u-hd b{font-size:14px;color:#14263f}',
-        '#lbs-usage-box .u-close{border:1px solid #e2e8f0;background:#fff;color:#475569;border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}',
-        '#lbs-usage-box .u-bd{padding:14px 16px}',
-        '#lbs-usage-box h1{font-size:16px;margin:0 0 4px;color:#14263f}',
-        '#lbs-usage-box h2{font-size:13px;margin:14px 0 6px;color:#1d4ed8;border-bottom:1px dashed #dbe3ec;padding-bottom:4px}',
-        '#lbs-usage-box p{margin:6px 0;font-size:12px;color:#475569}',
-        '#lbs-usage-box .u-li{margin:4px 0;font-size:12.5px;color:#334155}',
-        '#lbs-usage-box code{background:#f1f5f9;color:#1d4ed8;padding:1px 5px;border-radius:4px;font:12px Consolas,monospace}',
-        '#lbs-usage-box b{color:#14263f}',
-        '#lbs-toolbar .lbs-head{flex-wrap:wrap;row-gap:4px}',
-        '#lbs-toolbar .lbs-meta{font-size:10px;color:#909399;font-weight:400;flex-basis:100%;white-space:nowrap}',
-        '#lbs-toolbar .lbs-usage-btn{border:1px solid #d6e6fb;background:#f5f8fc;color:#1f6fd6;border-radius:6px;',
-        ' padding:2px 8px;font-size:11px;cursor:pointer;margin-left:auto;font-weight:600;line-height:1.5}'
-      ].join('');
-      document.head.appendChild(st);
       uBox = document.createElement('div');
       uBox.id = 'lbs-usage-box';
       uBox.innerHTML = '<div class="u-hd"><b>使用说明</b><button type="button" class="u-close">关闭</button></div><div class="u-bd"></div>';
@@ -108,6 +115,10 @@
     uBox.style.display = 'block';
   }
   function bindUsageBtn(btn) {
+    btn.textContent = '';
+    btn.setAttribute('aria-label', '使用说明');
+    btn.style.backgroundImage = 'url("' + USAGE_ICON + '")';
+    ensureUsageStyle();
     btn.addEventListener('mouseenter', () => showUsage(false));
     btn.addEventListener('mouseleave', () => { if (!uPinned) uTimer = setTimeout(hideUsage, 180); });
     btn.addEventListener('click', (e) => { e.stopPropagation(); showUsage(true); });
@@ -1383,7 +1394,7 @@
     const head = document.createElement('div');
     head.className = 'lbs-head';
     head.innerHTML = '<span class="lbs-head-title">房源工具</span>'
-      + '<button type="button" class="lbs-usage-btn" title="悬停查看、点击固定">使用说明</button>'
+      + '<button type="button" class="lbs-usage-btn" title="使用说明（悬停查看、点击固定）">?</button>'
       + '<span id="lbs-count" class="lbs-count">已选 0 套</span>'
       + '<span class="lbs-meta">' + uEsc(metaLine()) + '</span>';
     bindUsageBtn(head.querySelector('.lbs-usage-btn'));

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         房源维护完成度汇总表
 // @namespace    https://house.link.lianjia.com/
-// @version      5.4.1
+// @version      5.4.2
 // @author       有你真好
 // @description  房源维护度看板：按当前页面显示的房源列表采集并无上限自动翻页，重新采集前询问是否保存当前看板，带「还在拉取数据，请勿动」悬浮提示，支持一步到优/良房筛选与导出内置全量数据的独立HTML看板；内置Markdown使用说明，所有看板/报告标题附版本号、作者与脚本生成时间
 // @match        https://house.link.lianjia.com/search/sale/default/gdiv_mt*
@@ -21,12 +21,13 @@
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
 
-  const SCRIPT_VERSION = '5.4.1';
+  const SCRIPT_VERSION = '5.4.2';
   const SCRIPT_AUTHOR = '有你真好';
-  const SCRIPT_UPDATED = '2026年12月27日 15:19';
+  const SCRIPT_UPDATED = '2026年12月27日 16:35';
   // 所有看板/报告标题统一附：版本号 · 作者 · 脚本生成时的固定更新时间（年月日时分）
   // 采集/导出时间另外以「采集于」显示，按每次采集的当前时间刷新，两者互不混淆
   const metaLine = () => `v${SCRIPT_VERSION} · 作者：${SCRIPT_AUTHOR} · 更新于 ${SCRIPT_UPDATED}`;
+  const USAGE_ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAADNElEQVR4AbSUSWiTURDHZ977TE2qdavUtrQFixUlFUQRrQjSiwcFQW+KoBdFQfTgviGo4AKCigsuF/WmHvTghiAetLfWirVim2pLVLrbxjRN8t6M81nSNP1SAoIf8zLzZv7v97285VPwn56JwFgEkF/mOKuqtb6/UelvJ5SOX0RFx5QeXqucL/Md51QJQLnMKysjWxJLAUrL/P5zm0A9v0+0+RrZit1kfVuYcA/ZvFtk510mPrpAOc+qHGelwH3SMswDDgDMKQsELh2fU7xzz/SCQCkzaBmCY5oPGJaQxRtMC5cSPyh2nOVSzjAPWESbthcWrl+2qFpNGhjIEI/vzGCCA8xFFcx7x9c84PmIW2uDQa1fvQJMJsfrPf0SgQcZascXPOAqxCpfSwtgNDqqNRL1AkKXtITEY81dohnAU8bm3NgDZkvgtLW5tb/Nym8YMXFS6eb9SjdKHCfJpcyNfwL2p/op7wHXAzT0kOyYKNxBPYB0E3WoTsGudsQrLaAywM2ouR7hscgzzAMOIezbi6rpjtJD91DHTisdeqrxOhPULmY6FATKdwe5L/2sFJ8AbghbezaDKh1XIy5tP4x5V0dm9UWyNWfZ1jwntaGYYNkV4INniCpLmDWL/LXSZgfik49M6wcBQpLKMA9YqhQB6O0CaOwGeF+eh4kVs2bWBCsrfX4ERBF0oOILCI9kptv6AMKSct8lLm3ZwOkqgJJnVtG0goKAIHFk6aER0WoLd+WUyxzGytNxLjCi1v7JxBpjsdFRjkSo5fqJn8hygTkej0f6u3uGY3IL3aOXFJKcZWsRPX9fSqOWC0zDyWT7y2j05YPo0K8XqOwTpSMPERuixrQKxT0c4ryWCwyy3f1h5Jt3gRtvI8avIn5oQjjyaWTT/h0sc8krys9fd6SifPEFhXlHiRbJd3jtbAB3qaWc3VT2dDorH4FAqd9fvYC5YC6RXsI8da6lNYUAU9Mqb5QTLAITiUR6Yp2dDETwGwH6FHbIpZA99AJTGRmXCrN7AQyG4/HbpxKJpqtKm8NaN31FPP8dQErZx7jZnGARmZAxb58aU32S7KRnxgRbjXkjeffkictufwAAAP//GGaOAgAAAAZJREFUAwDIQTM8r8dTxwAAAABJRU5ErkJggg==';
 
   // 内置 Markdown 使用说明（%META% 会在弹出时替换为当前版本、作者与脚本更新时间）
   const USAGE_MD = [
@@ -76,8 +77,7 @@
     '',
     '## 七、注意事项',
     '- 数据按房源编号缓存于当前页面会话，刷新或关闭网页会清空；需要长期留存请点「导出看板(HTML)」。',
-    '- 采集时不要手动翻页或点击页面上的筛选、排序，以免打断自动翻页。',
-    '- 作者：有你真好；看板与报告标题后固定显示「版本号 · 作者 · 更新于（脚本生成的固定时间）」，旁边的「采集于」则按每次采集的当前时间刷新。'
+    '- 采集时不要手动翻页或点击页面上的筛选、排序，以免打断自动翻页。'
   ].join('\n');
 
   let usageBox = null;
@@ -1195,6 +1195,11 @@
         #hz-maintain-panel .hz-hd button{background:rgba(255,255,255,.15);border-color:rgba(255,255,255,.35);
           color:#fff;font-weight:600;}
         #hz-maintain-panel .hz-hd button:hover{background:rgba(255,255,255,.28);border-color:rgba(255,255,255,.55);}
+        #hz-maintain-panel .hz-hd #hz-usage-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
+          width:22px!important;height:22px!important;min-width:22px!important;max-width:22px!important;min-height:22px!important;max-height:22px!important;
+          padding:0;border:0;border-radius:50%;background:transparent;background-size:20px 20px;background-repeat:no-repeat;background-position:center;
+          font-size:0!important;line-height:0;color:transparent;flex:none;transition:opacity .15s;}
+        #hz-maintain-panel .hz-hd #hz-usage-btn:hover,#hz-maintain-panel .hz-hd #hz-usage-btn:focus-visible{background:transparent;opacity:.82;outline:none;}
         .hz-stats{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;padding:12px 20px;background:#f6f8fb;
           border-bottom:1px solid #e8eef5;flex:none;}
         .hz-stat{background:#fff;border:1px solid #e7edf5;border-radius:9px;padding:8px 12px;}
@@ -1344,7 +1349,7 @@
           <button data-act="html">导出看板(HTML)</button>
           <button data-act="csv">导出 Excel(CSV)</button>
           <button data-act="copy">复制表格</button>
-          <button data-act="usage" id="hz-usage-btn" title="鼠标划过即显示，点击可固定阅读">使用说明</button>
+          <button data-act="usage" id="hz-usage-btn" title="使用说明（悬停查看、点击固定）" aria-label="使用说明"></button>
           <button data-act="diag">检查页面</button>
           <button data-act="close">关闭</button>
         </div>
@@ -1409,13 +1414,13 @@
     usageBox = document.createElement('div');
     usageBox.id = 'hz-usage-box';
     usageBox.innerHTML = `
-      <div class="hz-u-hd"><b>使用说明</b><span class="hz-u-meta">${esc(metaLine())}</span>
-        <button class="hz-u-close" type="button">关闭</button></div>
+      <div class="hz-u-hd"><b>使用说明</b><button class="hz-u-close" type="button">关闭</button></div>
       <div class="hz-u-body"></div>
       <div class="hz-u-tip">鼠标移到「使用说明」按钮即显示，移开自动隐藏；点击按钮可固定阅读，再点或按 Esc 关闭</div>`;
     document.body.appendChild(usageBox);
 
     const usageBtn = panel.querySelector('#hz-usage-btn');
+    usageBtn.style.backgroundImage = 'url("' + USAGE_ICON + '")';
     usageBtn.addEventListener('mouseenter', openUsage);
     usageBtn.addEventListener('mouseleave', scheduleCloseUsage);
     usageBtn.addEventListener('click', () => {

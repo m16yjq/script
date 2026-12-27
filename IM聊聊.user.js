@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        IM聊聊
 // @namespace    https://house.link.lianjia.com/
-// @version      2.4.2
+// @version      2.4.3
 // @description  在维护人名字后加【去IM聊聊】按钮，点击直接打开 IM 聊天窗口并填入维护人工号；IM 窗口内浮窗展示精简房源文案，可一键带入聊天输入框或放弃。
 // @author       有你真好
 // @match        https://house.link.lianjia.com/housedel/view*
@@ -19,12 +19,13 @@
   'use strict';
 
   /* ---- 统一元信息与内置 MD 使用说明 ---- */
-  var SCRIPT_VERSION = '2.4.2';
+  var SCRIPT_VERSION = '2.4.3';
   var SCRIPT_AUTHOR = '有你真好';
-  var SCRIPT_UPDATED = '2026年12月27日 16:20';
+  var SCRIPT_UPDATED = '2026年12月27日 16:35';
   function metaLine() {
     return 'v' + SCRIPT_VERSION + ' · 作者：' + SCRIPT_AUTHOR + ' · 更新于 ' + SCRIPT_UPDATED;
   }
+  var USAGE_ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAADNElEQVR4AbSUSWiTURDHZ977TE2qdavUtrQFixUlFUQRrQjSiwcFQW+KoBdFQfTgviGo4AKCigsuF/WmHvTghiAetLfWirVim2pLVLrbxjRN8t6M81nSNP1SAoIf8zLzZv7v97285VPwn56JwFgEkF/mOKuqtb6/UelvJ5SOX0RFx5QeXqucL/Md51QJQLnMKysjWxJLAUrL/P5zm0A9v0+0+RrZit1kfVuYcA/ZvFtk510mPrpAOc+qHGelwH3SMswDDgDMKQsELh2fU7xzz/SCQCkzaBmCY5oPGJaQxRtMC5cSPyh2nOVSzjAPWESbthcWrl+2qFpNGhjIEI/vzGCCA8xFFcx7x9c84PmIW2uDQa1fvQJMJsfrPf0SgQcZascXPOAqxCpfSwtgNDqqNRL1AkKXtITEY81dohnAU8bm3NgDZkvgtLW5tb/Nym8YMXFS6eb9SjdKHCfJpcyNfwL2p/op7wHXAzT0kOyYKNxBPYB0E3WoTsGudsQrLaAywM2ouR7hscgzzAMOIezbi6rpjtJD91DHTisdeqrxOhPULmY6FATKdwe5L/2sFJ8AbghbezaDKh1XIy5tP4x5V0dm9UWyNWfZ1jwntaGYYNkV4INniCpLmDWL/LXSZgfik49M6wcBQpLKMA9YqhQB6O0CaOwGeF+eh4kVs2bWBCsrfX4ERBF0oOILCI9kptv6AMKSct8lLm3ZwOkqgJJnVtG0goKAIHFk6aER0WoLd+WUyxzGytNxLjCi1v7JxBpjsdFRjkSo5fqJn8hygTkej0f6u3uGY3IL3aOXFJKcZWsRPX9fSqOWC0zDyWT7y2j05YPo0K8XqOwTpSMPERuixrQKxT0c4ryWCwyy3f1h5Jt3gRtvI8avIn5oQjjyaWTT/h0sc8krys9fd6SifPEFhXlHiRbJd3jtbAB3qaWc3VT2dDorH4FAqd9fvYC5YC6RXsI8da6lNYUAU9Mqb5QTLAITiUR6Yp2dDETwGwH6FHbIpZA99AJTGRmXCrN7AQyG4/HbpxKJpqtKm8NaN31FPP8dQErZx7jZnGARmZAxb58aU32S7KRnxgRbjXkjeffkictufwAAAP//GGaOAgAAAAZJREFUAwDIQTM8r8dTxwAAAABJRU5ErkJggg==';
   var USAGE_MD = [
     '# IM聊聊 · 使用说明',
     '%META%',
@@ -42,10 +43,7 @@
     '',
     '## 菜单与排查',
     '- 脚本猫菜单提供「重新扫描维护人按钮」「预览房源卡片参数」。',
-    '- 若按钮未出现，点「重新扫描维护人按钮」；若浮窗未出现，刷新 IM 窗口后重试。',
-    '',
-    '## 作者与版本',
-    '- 作者：有你真好；标题后固定显示版本号、作者与脚本生成时的更新时间。'
+    '- 若按钮未出现，点「重新扫描维护人按钮」；若浮窗未出现，刷新 IM 窗口后重试。'
   ].join('\n');
   function uEsc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -67,39 +65,48 @@
       return '<p>' + uInline(line) + '</p>';
     }).join('');
   }
-  var uBox = null, uTimer = null, uPinned = false;
+  var uBox = null, uTimer = null, uPinned = false, uStyleReady = false;
+  function ensureUsageStyle() {
+    if (uStyleReady) return;
+    uStyleReady = true;
+    var st = document.createElement('style');
+    st.textContent = [
+      '#im-usage-box{position:fixed;right:24px;bottom:24px;z-index:2147483647;width:min(460px,calc(100vw - 32px));max-height:76vh;overflow:auto;',
+      ' background:#fff;color:#1f2937;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 18px 48px rgba(15,23,42,.22);',
+      ' font:13px/1.65 -apple-system,"Microsoft YaHei",sans-serif;display:none}',
+      '#im-usage-box .u-hd{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;',
+      ' padding:10px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0}',
+      '#im-usage-box .u-hd b{font-size:14px;color:#14263f}',
+      '#im-usage-box .u-close{border:1px solid #e2e8f0;background:#fff;color:#475569;border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}',
+      '#im-usage-box .u-bd{padding:14px 16px}',
+      '#im-usage-box h1{font-size:16px;margin:0 0 4px;color:#14263f}',
+      '#im-usage-box h2{font-size:13px;margin:14px 0 6px;color:#1d4ed8;border-bottom:1px dashed #dbe3ec;padding-bottom:4px}',
+      '#im-usage-box p{margin:6px 0;font-size:12px;color:#475569}',
+      '#im-usage-box .u-li{margin:4px 0;font-size:12.5px;color:#334155}',
+      '#im-usage-box code{background:#f1f5f9;color:#1d4ed8;padding:1px 5px;border-radius:4px;font:12px Consolas,monospace}',
+      '#im-usage-box b{color:#14263f}',
+      '.im-meta{font-size:10.5px;font-weight:400;color:#64748b;margin-left:8px;white-space:nowrap}',
+      '#im-card-panel .im-usage-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;',
+      ' width:22px!important;height:22px!important;min-width:22px!important;max-width:22px!important;min-height:22px!important;max-height:22px!important;',
+      ' padding:0;border:0;border-radius:50%;background:transparent;background-size:20px 20px;background-repeat:no-repeat;background-position:center;',
+      ' margin-left:auto;margin-right:8px;font-size:0!important;line-height:0;color:transparent;cursor:pointer;flex:none;transition:opacity .15s}',
+      '#im-card-panel .im-usage-btn:hover,#im-card-panel .im-usage-btn:focus-visible{opacity:.82;outline:none}'
+    ].join('');
+    (document.head || document.documentElement).appendChild(st);
+  }
+  ensureUsageStyle();
   function hideUsage() {
     uPinned = false;
     if (uBox) uBox.style.display = 'none';
   }
   function showUsage(pin) {
+    ensureUsageStyle();
     if (uTimer) { clearTimeout(uTimer); uTimer = null; }
     if (pin === true) {
       if (uPinned) { hideUsage(); return; }
       uPinned = true;
     }
     if (!uBox) {
-      var st = document.createElement('style');
-      st.textContent = [
-        '#im-usage-box{position:fixed;right:24px;bottom:24px;z-index:2147483647;width:min(460px,calc(100vw - 32px));max-height:76vh;overflow:auto;',
-        ' background:#fff;color:#1f2937;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 18px 48px rgba(15,23,42,.22);',
-        ' font:13px/1.65 -apple-system,"Microsoft YaHei",sans-serif;display:none}',
-        '#im-usage-box .u-hd{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;',
-        ' padding:10px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0}',
-        '#im-usage-box .u-hd b{font-size:14px;color:#14263f}',
-        '#im-usage-box .u-close{border:1px solid #e2e8f0;background:#fff;color:#475569;border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}',
-        '#im-usage-box .u-bd{padding:14px 16px}',
-        '#im-usage-box h1{font-size:16px;margin:0 0 4px;color:#14263f}',
-        '#im-usage-box h2{font-size:13px;margin:14px 0 6px;color:#1d4ed8;border-bottom:1px dashed #dbe3ec;padding-bottom:4px}',
-        '#im-usage-box p{margin:6px 0;font-size:12px;color:#475569}',
-        '#im-usage-box .u-li{margin:4px 0;font-size:12.5px;color:#334155}',
-        '#im-usage-box code{background:#f1f5f9;color:#1d4ed8;padding:1px 5px;border-radius:4px;font:12px Consolas,monospace}',
-        '#im-usage-box b{color:#14263f}',
-        '.im-meta{font-size:10.5px;font-weight:400;color:#64748b;margin-left:8px;white-space:nowrap}',
-        '.im-usage-btn{border:1px solid #cbd5e1;background:#fff;color:#1d4ed8;border-radius:5px;padding:2px 8px;',
-        ' font-size:11px;cursor:pointer;margin-left:auto;margin-right:8px}'
-      ].join('');
-      document.head.appendChild(st);
       uBox = document.createElement('div');
       uBox.id = 'im-usage-box';
       uBox.innerHTML = '<div class="u-hd"><b>使用说明</b><button type="button" class="u-close">关闭</button></div><div class="u-bd"></div>';
@@ -113,6 +120,10 @@
     uBox.style.display = 'block';
   }
   function bindUsageBtn(btn) {
+    btn.textContent = '';
+    btn.setAttribute('aria-label', '使用说明');
+    btn.style.backgroundImage = 'url("' + USAGE_ICON + '")';
+    ensureUsageStyle();
     btn.addEventListener('mouseenter', function () { showUsage(false); });
     btn.addEventListener('mouseleave', function () { if (!uPinned) uTimer = setTimeout(hideUsage, 180); });
     btn.addEventListener('click', function (e) { e.stopPropagation(); showUsage(true); });
@@ -626,7 +637,7 @@
     var panel = document.createElement('div');
     panel.id = 'im-card-panel';
     panel.innerHTML = [
-      '<div class="im-card-head"><span>房源信息</span><button type="button" class="im-usage-btn" title="悬停查看、点击固定">使用说明</button><span class="im-meta">' + uEsc(metaLine()) + '</span><span class="im-card-x" title="关闭">×</span></div>',
+      '<div class="im-card-head"><span>房源信息</span><button type="button" class="im-usage-btn" title="使用说明（悬停查看、点击固定）">?</button><span class="im-meta">' + uEsc(metaLine()) + '</span><span class="im-card-x" title="关闭">×</span></div>',
       '<textarea class="im-card-text" spellcheck="false"></textarea>',
       '<div class="im-card-foot">',
       '<button type="button" class="im-card-ok">一键带入</button>',
