@@ -1,11 +1,10 @@
 // ==UserScript==
 // @name         房源维护完成度汇总表
 // @namespace    https://house.link.lianjia.com/
-// @version      5.1.0
+// @version      5.2.0
 // @author       有你真好
-// @description  房源维护度看板：按当前页面显示的房源列表采集并无上限自动翻页，带「还在拉取数据，请勿动」悬浮提示，支持一步到优/良房筛选与导出内置全量数据的独立HTML看板
+// @description  房源维护度看板：按当前页面显示的房源列表采集并无上限自动翻页，重新采集前询问是否保存当前看板，带「还在拉取数据，请勿动」悬浮提示，支持一步到优/良房筛选与导出内置全量数据的独立HTML看板
 // @match        https://house.link.lianjia.com/search/sale/default/gdiv_mt*
-// @match        https://house.link.lianjia.com/search/sale/*
 // @run-at       document-idle
 // @grant        none
 // @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源维护完成度汇总表.user.js
@@ -45,6 +44,8 @@
   let busyMask = null;
   let busyTimer = null;
   let busyStartedAt = 0;
+  let saveAsk = null;
+  let switching = false;
 
   function setStatus(msg) {
     if (statusEl) statusEl.textContent = msg;
@@ -885,6 +886,61 @@
     return inp ? inp.getAttribute('data-house-code') : '';
   }
 
+  // 清空当前看板数据与缓存，准备按网页当前显示的房源重新采集
+  function clearBoardData() {
+    rowsData = [];
+    houseDB.clear();
+    rawCache.clear();
+    firstRawSample = '';
+    apiSample = '';
+    apiSampleOk = false;
+    apiOkTotal = 0;
+    inferredCount = 0;
+    collectedAt = '';
+    selectedIdx = null;
+    if (panel) {
+      ['#hz-filter-grade', '#hz-filter-maintainer', '#hz-filter-near', '#hz-filter-kw'].forEach((sel) => {
+        const el = panel.querySelector(sel);
+        if (el) el.value = '';
+      });
+      const u = panel.querySelector('#hz-only-undone');
+      if (u) { u.checked = false; onlyUndone = false; }
+      const clock = panel.querySelector('#hz-clock');
+      if (clock) clock.textContent = '采集于 --';
+    }
+    render();
+  }
+
+  // 已有数据时先询问是否保存，避免切换房源列表后误覆盖上一版结果
+  function askBeforeCollect() {
+    if (collecting || switching) return;
+    if (!rowsData.length || !saveAsk) { collect(); return; }
+    const numEl = saveAsk.querySelector('#hz-ask-count');
+    if (numEl) numEl.textContent = String(rowsData.length);
+    saveAsk.style.display = 'flex';
+    const close = () => { saveAsk.style.display = 'none'; };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { document.removeEventListener('keydown', onKey); close(); }
+    };
+    document.addEventListener('keydown', onKey);
+    saveAsk.onclick = (e) => {
+      if (e.target === saveAsk) { document.removeEventListener('keydown', onKey); close(); return; }
+      const btn = e.target.closest('[data-ask]');
+      if (!btn) return;
+      const act = btn.getAttribute('data-ask');
+      document.removeEventListener('keydown', onKey);
+      close();
+      if (act === 'save') {
+        switching = true;
+        exportHTML();
+        setTimeout(() => { switching = false; clearBoardData(); collect(); }, 400);
+      } else if (act === 'discard') {
+        clearBoardData();
+        collect();
+      }
+    };
+  }
+
   async function collect() {
     if (collecting) return;
     collecting = true;
@@ -1125,6 +1181,24 @@
         #hz-busy-mask .hz-b-nums b{font-size:20px;}
         #hz-busy-mask #hz-busy-line{max-width:100%;font-size:12px;color:rgba(255,255,255,.92);
           background:rgba(0,0,0,.16);padding:4px 10px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+        #hz-ask-mask{position:fixed;inset:0;z-index:2147483650;background:rgba(15,23,42,.45);
+          display:none;align-items:center;justify-content:center;padding:16px;
+          font:13px/1.6 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif;}
+        #hz-ask-mask .hz-ask-card{width:min(500px,100%);background:#fff;border-radius:16px;padding:24px 26px 20px;
+          box-shadow:0 24px 70px rgba(15,23,42,.35);color:#1e293b;}
+        #hz-ask-mask .hz-ask-t{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:750;color:#14263f;}
+        #hz-ask-mask .hz-ask-ico{width:34px;height:34px;border-radius:10px;background:#e8f1ff;color:#2563eb;
+          display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:800;flex:none;}
+        #hz-ask-mask .hz-ask-desc{margin:12px 0 6px;font-size:13px;color:#475569;}
+        #hz-ask-mask .hz-ask-desc b{color:#1d4ed8;}
+        #hz-ask-mask .hz-ask-note{font-size:12px;color:#94a3b8;margin-bottom:18px;}
+        #hz-ask-mask .hz-ask-btns{display:flex;flex-wrap:wrap;gap:9px;justify-content:flex-end;}
+        #hz-ask-mask .hz-ask-btns button{font:inherit;font-size:12.5px;font-weight:600;padding:9px 15px;border-radius:8px;
+          cursor:pointer;border:1px solid #dbe3ec;background:#fff;color:#334155;}
+        #hz-ask-mask .hz-ask-btns button:hover{background:#f1f5f9;}
+        #hz-ask-mask .hz-ask-btns button[data-ask="save"]{background:linear-gradient(120deg,#1e4d8c,#2f6fed);
+          border-color:#2f6fed;color:#fff;box-shadow:0 4px 12px rgba(47,111,237,.28);}
+        #hz-ask-mask .hz-ask-btns button[data-ask="save"]:hover{filter:brightness(1.07);}
       </style>
       <div class="hz-hd" id="hz-drag-hd" title="按住标题栏可拖动面板">
         <div class="hz-logo">维</div>
@@ -1178,6 +1252,22 @@
       </div>
       <div id="hz-busy-line">正在采集...</div>`;
     document.body.appendChild(busyMask);
+
+    // 已有数据重新采集前的保存询问框
+    saveAsk = document.createElement('div');
+    saveAsk.id = 'hz-ask-mask';
+    saveAsk.innerHTML = `
+      <div class="hz-ask-card">
+        <div class="hz-ask-t"><span class="hz-ask-ico">?</span><span>当前看板有数据需要保存么？</span></div>
+        <div class="hz-ask-desc">看板中已有 <b id="hz-ask-count">0</b> 套采集结果。切换房源列表后重新采集会清空当前看板，建议先导出离线 HTML 看板留存。</div>
+        <div class="hz-ask-note">选择「需要」会先导出 HTML 看板再清空重采；选择「不需要」直接清空重采；点空白处或按 Esc 可取消。</div>
+        <div class="hz-ask-btns">
+          <button data-ask="cancel">取消</button>
+          <button data-ask="discard">不需要，直接清空并重采</button>
+          <button data-ask="save">需要，先导出HTML看板</button>
+        </div>
+      </div>`;
+    document.body.appendChild(saveAsk);
 
     // 悬浮按钮与面板均可自由拖动（区分拖动与点击，避免拖完误触发开关）
     const makeDraggable = (handle, target, boundsFn, onDrag) => {
@@ -1239,7 +1329,7 @@
       if (btn) {
         const act = btn.getAttribute('data-act');
         if (act === 'close') panel.style.display = 'none';
-        if (act === 'refresh') collect();
+        if (act === 'refresh') askBeforeCollect();
         if (act === 'html') exportHTML();
         if (act === 'csv') exportCSV();
         if (act === 'copy') copyTSV();
