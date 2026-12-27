@@ -8,6 +8,8 @@
 // @match        https://house.link.lianjia.com/search/sale/*
 // @run-at       document-idle
 // @grant        none
+// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源维护完成度汇总表.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/房源维护完成度汇总表.user.js
 // ==/UserScript==
 
 (function () {
