@@ -4,7 +4,6 @@
 // @version      2.17.3
 // @description  在房源详情页点开右侧「IM 分享」Tab 后，用内置同事名单按分行分组批量勾选并转发房源卡片，逐个核对投递结果。
 // @author       有你真好
-// @match        https://house.link.lianjia.com/housedel/view*
 // @match        https://im.ke.com/*
 // @match        https://imapi.lianjia.com/*
 // @grant        none
@@ -2879,7 +2878,7 @@
 
   // UTF-8 被误按 GBK 解码时会大量出现替换字符或罕见汉字
   function hasMojibake(s) {
-    if (s.indexOf('�') >= 0) return true;
+    if (s.indexOf(' ') >= 0) return true;
     var bad = 0, total = 0;
     for (var i = 0; i < s.length; i++) {
       var c = s.charCodeAt(i);
