@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         房源维护完成度汇总表
 // @namespace    https://house.link.lianjia.com/
-// @version      5.4.0
+// @version      5.4.1
 // @author       有你真好
-// @description  房源维护度看板：按当前页面显示的房源列表采集并无上限自动翻页，重新采集前询问是否保存当前看板，带「还在拉取数据，请勿动」悬浮提示，支持一步到优/良房筛选与导出内置全量数据的独立HTML看板；内置Markdown使用说明，所有看板/报告标题附版本号、作者与生成时间
+// @description  房源维护度看板：按当前页面显示的房源列表采集并无上限自动翻页，重新采集前询问是否保存当前看板，带「还在拉取数据，请勿动」悬浮提示，支持一步到优/良房筛选与导出内置全量数据的独立HTML看板；内置Markdown使用说明，所有看板/报告标题附版本号、作者与脚本生成时间
 // @match        https://house.link.lianjia.com/search/sale/default/gdiv_mt*
 // @run-at       document-idle
 // @grant        none
@@ -21,12 +21,14 @@
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
 
-  const SCRIPT_VERSION = '5.4.0';
+  const SCRIPT_VERSION = '5.4.1';
   const SCRIPT_AUTHOR = '有你真好';
-  // 所有看板/报告标题统一附：版本号 · 作者 · 生成时间（年月日时分）
-  const metaLine = (at) => `v${SCRIPT_VERSION} · 作者：${SCRIPT_AUTHOR} · 更新于 ${at || formatCollectedAt()}`;
+  const SCRIPT_UPDATED = '2026年12月27日 15:19';
+  // 所有看板/报告标题统一附：版本号 · 作者 · 脚本生成时的固定更新时间（年月日时分）
+  // 采集/导出时间另外以「采集于」显示，按每次采集的当前时间刷新，两者互不混淆
+  const metaLine = () => `v${SCRIPT_VERSION} · 作者：${SCRIPT_AUTHOR} · 更新于 ${SCRIPT_UPDATED}`;
 
-  // 内置 Markdown 使用说明（%META% 会在弹出时替换为当前版本、作者与生成时间）
+  // 内置 Markdown 使用说明（%META% 会在弹出时替换为当前版本、作者与脚本更新时间）
   const USAGE_MD = [
     '# 房源维护度看板 · 使用说明',
     '%META%',
@@ -75,7 +77,7 @@
     '## 七、注意事项',
     '- 数据按房源编号缓存于当前页面会话，刷新或关闭网页会清空；需要长期留存请点「导出看板(HTML)」。',
     '- 采集时不要手动翻页或点击页面上的筛选、排序，以免打断自动翻页。',
-    '- 作者：有你真好；脚本内的版本号、作者与生成时间会显示在看板与导出报告的标题后。'
+    '- 作者：有你真好；看板与报告标题后固定显示「版本号 · 作者 · 更新于（脚本生成的固定时间）」，旁边的「采集于」则按每次采集的当前时间刷新。'
   ].join('\n');
 
   let usageBox = null;
@@ -1147,8 +1149,6 @@
       selectedIdx = (rowsData.find((r) => r.unfinished > 0) || rowsData[0] || {}).idx || null;
       const clockEl = panel.querySelector('#hz-clock');
       if (clockEl) clockEl.textContent = `采集于 ${collectedAt}`;
-      const metaEl = panel.querySelector('#hz-meta');
-      if (metaEl) metaEl.textContent = metaLine(formatCollectedAt());
       render();
       const withTasks = rowsData.filter((r) => r.tasks.length > 0).length;
       setStatus(`采集完成（${collectedAt}）：${rowsData.length} 套，${withTasks} 套读到未完成任务明细（接口直取 ${apiOkTotal}，悬浮框直读 ${directTotal}，悬浮补采 ${hoverTotal}；房源库 ${houseDB.size} 套）` +
@@ -1337,7 +1337,7 @@
       </style>
       <div class="hz-hd" id="hz-drag-hd" title="按住标题栏可拖动面板">
         <div class="hz-logo">维</div>
-        <div><h2>房源维护度看板<span class="hz-meta" id="hz-meta">${esc(metaLine(formatCollectedAt()))}</span></h2><div class="hz-sub">按当前显示的房源列表采集 · 直连维护分接口 · 拖动标题栏移动面板</div></div>
+        <div><h2>房源维护度看板<span class="hz-meta" id="hz-meta">${esc(metaLine())}</span></h2><div class="hz-sub">按当前显示的房源列表采集 · 直连维护分接口 · 拖动标题栏移动面板</div></div>
         <div id="hz-clock" class="hz-clock">采集于 --</div>
         <div class="hz-btns">
           <button data-act="refresh">采集</button>
@@ -1740,8 +1740,8 @@
 
   /* ================= 8. 导出 / 复制 / 自检 ================= */
   // 生成独立离线 HTML 看板：全部采集数据内置，无需登录或联网也能筛选、排序、查看未完成任务
-  function buildBoardHTML(data, collectedAt, baseCSS, generatedAt) {
-    const meta = esc(metaLine(generatedAt || collectedAt));
+  function buildBoardHTML(data, collectedAt, baseCSS) {
+    const meta = esc(metaLine());
     const safeJson = JSON.stringify(data || [])
       .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
     const safeAt = JSON.stringify(collectedAt || '').replace(/</g, '\\u003c');
@@ -2013,7 +2013,7 @@ render();
   function exportHTML() {
     if (!rowsData.length) { setStatus('请先采集数据再导出看板'); return; }
     const styleEl = panel && panel.querySelector('style');
-    const html = buildBoardHTML(rowsData, collectedAt || formatCollectedAt(), styleEl ? styleEl.textContent : '', formatCollectedAt());
+    const html = buildBoardHTML(rowsData, collectedAt || formatCollectedAt(), styleEl ? styleEl.textContent : '');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
     const d = new Date();
