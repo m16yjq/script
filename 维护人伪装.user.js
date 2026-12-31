@@ -9,6 +9,8 @@
 // @grant        GM_setValue
 // @grant        window.onurlchange
 // @run-at       document-idle
+// @updateURL    https://cdn.jsdelivr.net/gh/m16yjq/script@main/维护人伪装.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/m16yjq/script@main/维护人伪装.user.js
 // @noframes
 // ==/UserScript==
 
